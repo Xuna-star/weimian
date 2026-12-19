@@ -1,0 +1,30 @@
+[hidden]{display:none!important}
+:root{--safeTop:0px;--safeBottom:0px;--gold:#c9a27a;--accent:#5e454c;--glaze:#fcf0e6;--mist:#f4e0dd;--ink:#5e454c}
+#stage{transition:opacity .32s}
+#hall{position:fixed;inset:var(--safeTop) 0 var(--safeBottom);font:14px/1.5 'Songti SC','Noto Serif CJK SC',serif;color:var(--ink);pointer-events:none}
+#hall>*{pointer-events:auto}
+body.inside #gl{pointer-events:none}
+body.inside #stage{--band:18px!important}
+body.study #stage{--band:64px!important}
+body.study #gl{cursor:default}
+/* 手势层：街景双击/拖动与书房书架翻页、点书都落在这层透明画布上 */
+#swipe{position:absolute;inset:0;touch-action:none}
+/* 摊开的双页书：3D 实体书做容器，左页卷首元信息固定，右页全文连续滚动，不再硬切碎页 */
+#hall article{position:absolute;inset:0;background:none;pointer-events:none}
+article section{position:absolute;display:flex;flex-direction:column;pointer-events:auto;overflow:hidden;line-height:1.7;font-size:clamp(13px,3.55vw,17px);user-select:text;-webkit-user-select:text;overflow-wrap:anywhere;color:var(--ink)}
+#leafLeft{padding:2px 4px}
+#leafLeft h3{margin:0;text-align:left;font-size:1.12em;line-height:1.42;letter-spacing:.5px;color:var(--accent);font-weight:600;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+#leafLeft small{display:block;text-align:left;margin:4px 0 8px;font-size:.78em;line-height:1.35;color:var(--ink);opacity:.68}
+#meta{flex:1;min-height:0;overflow:auto;scrollbar-width:none;overscroll-behavior:contain;touch-action:pan-y;padding-right:2px}
+#meta::-webkit-scrollbar{display:none}
+#meta .gem{display:flex;align-items:center;gap:6px;margin:2px 0 8px;font-size:.78em;opacity:.82}
+#meta .gem i{width:9px;height:9px;border-radius:50%;box-shadow:0 0 0 1px #fff8,0 1px 4px #2e171533;display:inline-block}
+#meta .tag{display:inline-block;border:1px solid currentColor;border-radius:999px;padding:1px 8px;margin:0 4px 5px 0;font-size:.72em;opacity:.72}
+#meta .rule{height:1px;margin:8px 0;background:linear-gradient(90deg,var(--gold),transparent);opacity:.55}
+#meta .summary{margin:0;font-size:.86em;line-height:1.72;opacity:.86}
+#prose,#meta,textarea{white-space:pre-wrap;overflow-wrap:anywhere}
+#leafRight{padding:2px 4px}
+#prose{flex:1;min-height:0;overflow:auto;scrollbar-width:none;touch-action:pan-y;overscroll-behavior:contain;padding-right:2px;-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 22px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 22px),transparent)}
+#prose::-webkit-scrollbar{display:none}
+textarea{margin:0;padding:0;width:100%;flex:1;min-height:0;background:transparent;border:none;color:inherit;font:inherit;outline:0;resize:none;overflow:auto;scrollbar-width:none;touch-action:pan-y}
+textarea::-webkit-scrollbar{display:none}

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#f4e9ec">
+<title>细雨</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: transparent; overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none; user-select: none;
+  }
+  /* The stage (diorama + drizzle) fades transparent above the top bar and below the tab bar,
+     so what shows there is the app's own wallpaper / frosted glass — never the raw scene.
+     Both gradient bands sit entirely inside the visible area, finished before the bars. */
+  #stage {
+    position: fixed; left: 0; top: 0; right: 0; bottom: 0;
+    --top: 110px; --bot: 112px; --band: 64px;
+    background: transparent;
+    -webkit-mask-image: linear-gradient(to bottom,
+      transparent 0px,
+      transparent var(--top),
+      #000 calc(var(--top) + var(--band)),
+      #000 calc(100% - var(--bot) - var(--band)),
+      transparent calc(100% - var(--bot)),
+      transparent 100%);
+    mask-image: linear-gradient(to bottom,
+      transparent 0px,
+      transparent var(--top),
+      #000 calc(var(--top) + var(--band)),
+      #000 calc(100% - var(--bot) - var(--band)),
+      transparent calc(100% - var(--bot)),
+      transparent 100%);
+    touch-action: none;
+  }
+  #gl, #rain { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+  #gl { background: transparent; touch-action: none; cursor: grab; }
+  #gl.dragging { cursor: grabbing; }
+  #rain { pointer-events: none; }
+</style>
+<link rel="stylesheet" href="gallery.css">
+</head>
+<body>
+<div id="stage">
+  <canvas id="gl"></canvas>
+  <canvas id="rain"></canvas>
+</div>
+<!-- 3D 书房：只有手势层和摊开书页上的排字；顶栏、翻页、收藏、编辑、归架全部是原生磨砂控件。 -->
+<section id="hall" hidden>
+  <div id="swipe"></div>
+  <article hidden>
+    <section id="leafLeft"><h3></h3><small></small><div id="meta"></div></section>
+    <section id="leafRight"><div id="prose"></div><textarea hidden aria-label="本机副本"></textarea></section>
+  </article>
+</section>
+<script src="./viewer.js"></script>
+</body>
+</html>
