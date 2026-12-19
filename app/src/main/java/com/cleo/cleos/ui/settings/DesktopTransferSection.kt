@@ -13,6 +13,7 @@ import com.cleo.cleos.glass.LocalGlassPalette
 import com.journeyapps.barcodescanner.CaptureActivity
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import com.cleo.cleos.ui.common.AlertDialog
 
 class TransferScannerActivity:CaptureActivity()
 
@@ -40,7 +41,7 @@ class TransferScannerActivity:CaptureActivity()
         AlertDialog(onDismissRequest=transfer::dismissTicket,title={Text("把备份传给这台电脑？")},text={
             Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 Text("${ticket.name}\n${ticket.host}:${ticket.port}\n核对码 ${ticket.verificationCode}")
-                Text("请先核对电脑也显示相同数字。本次只支持发送整份 Cleos 备份：全部 TA、聊天、记忆、日记（含小秘密）、信件、待办与媒体。不含 API Key。",fontSize=13.sp,lineHeight=20.sp)
+                Text("请先核对电脑也显示相同数字。本次只支持发送整份 Cleos 备份：全部 TA、聊天、日记（含小秘密）、信件、待办与媒体。不含 API Key。",fontSize=13.sp,lineHeight=20.sp)
                 Text("电脑同意接收后才整理和发送。传完需在电脑预览并确认导入，原电脑资料不会被覆盖。",fontSize=12.sp)
             }
         },confirmButton={TextButton(transfer::start,enabled=!otherBusy){Text("确认并传输全部备份")}},dismissButton={TextButton(transfer::dismissTicket){Text("取消")}})

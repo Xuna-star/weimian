@@ -42,7 +42,7 @@ internal fun WorldTopicPage(ta: CompanionEntity?, seed: String, query: String, o
             TextButton(onClick = onPaste, enabled = ta != null) { Text("粘贴正文给 TA") }
             HorizontalDivider(color = p.contentSecondary.copy(alpha = .12f))
             Text("维基百科摘要", color = p.contentSecondary, fontSize = 13.sp)
-            Text("点击查找，会把上面的检索词发送到中文维基百科，最多获取 3 条导言摘要。不会发送聊天、用户记忆或整本笔记；检索本身不调用模型。", color = p.contentSecondary, fontSize = 12.sp, lineHeight = 20.sp)
+            Text("点击查找，会把上面的检索词发送到中文维基百科，最多获取 3 条导言摘要。不会发送聊天或整本笔记；检索本身不调用模型。", color = p.contentSecondary, fontSize = 12.sp, lineHeight = 20.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GlassButton(onClick = {
                     keyboard?.hide()

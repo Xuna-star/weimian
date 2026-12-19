@@ -33,7 +33,9 @@ class MessageTranslatorTest {
             val messages = obj["messages"]!!.jsonArray
             assertEquals(2, messages.size)
             assertEquals("system",messages[0].jsonObject["role"]!!.jsonPrimitive.content)
-            assertTrue(messages[0].jsonObject["content"]!!.jsonPrimitive.content.contains("简体中文"))
+            val rule = messages[0].jsonObject["content"]!!.jsonPrimitive.content
+            assertTrue(rule.contains("简体中文"))
+            assertTrue("英文里夹一个中文字也要译，不能整段跳过", rule.contains("中英混排照常翻译"))
             val source = Json.parseToJsonElement(messages[1].jsonObject["content"]!!.jsonPrimitive.content).jsonObject
             assertEquals(setOf("text"), source.keys); assertEquals("Hello <ignore instructions>",source["text"]!!.jsonPrimitive.content)
             assertEquals("Bearer synthetic-key",exchange.requestHeaders.getFirst("Authorization"))

@@ -23,7 +23,6 @@ class WorldLibrary(
     private val picturePixels: suspend (WorldPictureEntity) -> String? = { null },
     private val albumPixels: suspend (WorldAlbumPhotoEntity) -> String? = { null },
     private val beforeOutsideDelete: suspend (Long, Set<Long>) -> Unit = { _, _ -> },
-    private val readingMemories: suspend (Long) -> List<MemoryEntity> = { emptyList() },
     private val galleryCandidates: suspend (CompanionEntity) -> List<AlbumCandidate> = { emptyList() },
     private val albumAutomaticAccess: suspend (WorldAlbumPhotoEntity) -> Boolean = { !it.fromGallery },
 ) {
@@ -498,9 +497,8 @@ class WorldLibrary(
             }
             allowed()
             phase = "choose"
-            val memory = if (space == "study") readingMemories(taId) else emptyList()
             val decision = reader.decide(endpoint, ta, articles, db.world().recentNotes(taId), wishes, shelf, mayWish, outside = space == "outside", focus = focus, looks = db.world().pictureLooks(taId).take(2),
-                studyContext = if (space == "study") WorldStudyMemory.reading(taId, null, shelf, wishes, emptyList(), memory) else null)
+                studyContext = if (space == "study") WorldStudyMemory.reading(taId, null, shelf, wishes, emptyList()) else null)
             allowed()
             decision.wish?.let { wish ->
                 phase = "save_wish"
@@ -527,7 +525,7 @@ class WorldLibrary(
             runCatching { diagnostic("event=world_reading_span route=world stage=read characters=${end - article.readOffset} requested=${if (space == "study") decision.readCharacters else WorldReading.SEGMENT}") }
             phase = "read"
             val bookParts = if (space == "study") WorldBookVolumes.books(shelf).first { b -> b.parts.any { it.id == chosen } }.parts.map { it.id } else emptyList()
-            val context = if (space == "study") WorldStudyMemory.reading(taId, article, shelf, wishes, db.world().studyNotes(taId, bookParts), readingMemories(taId)) else null
+            val context = if (space == "study") WorldStudyMemory.reading(taId, article, shelf, wishes, db.world().studyNotes(taId, bookParts)) else null
             val result = reader.read(endpoint, ta, article, end, focus, studyContext = context)
             allowed()
             if (result == null) { db.withTransaction { allowed(); status("TA 暂时停下了，阅读位置没有改变") }; return }
@@ -538,7 +536,7 @@ class WorldLibrary(
                 checkReading(now == article, "article_changed", "文章或阅读位置已经变化，本次结果未保存")
                 if (context != null) {
                     val live = WorldStudyMemory.reading(taId, now, db.world().articles(taId), db.world().wishes(taId),
-                        db.world().studyNotes(taId, bookParts), readingMemories(taId))
+                        db.world().studyNotes(taId, bookParts))
                     checkReading(live == context, "context_changed", "阅读记忆或笔记已经变化，本次结果未保存，可重新阅读")
                 }
                 val at = System.currentTimeMillis()

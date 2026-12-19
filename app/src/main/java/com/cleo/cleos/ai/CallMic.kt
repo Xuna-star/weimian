@@ -79,6 +79,13 @@ internal class CallMic(private val source: MicSource, private val onHeard: (MicH
             if (field != value) { field = value; invalidate() }
         }
 
+    /**
+     * Every frame heard on the person's turn, as read: for keeping the call's sound. Frames while
+     * the TA talks are not passed (the microphone is not listened to then), which is what keeps
+     * the TA's voice from being recorded twice, once from the speaker.
+     */
+    @Volatile var onFrame: ((ShortArray, Int) -> Unit)? = null
+
     fun start(): Boolean = synchronized(gate) {
         if (started || closed.get()) return false
         started = true
@@ -149,6 +156,7 @@ internal class CallMic(private val source: MicSource, private val onHeard: (MicH
                 synchronized(gate) {
                     // A frame already in read when mute/focus/stop changed must not cross the boundary.
                     if (!running || reading != interval || !listening || muted || held || typing) return@synchronized
+                    onFrame?.invoke(frame, n)
                     val heard = detector.feed(frame, n)
                     level = detector.level
                     hearing = detector.speaking

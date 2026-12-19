@@ -33,6 +33,6 @@
 
 正式包 SHA-256：`20ABCC4E646D52CFB2FEE64BAE995E637A894C6CBD0F30506A9088012AB9E28F`，13,178,510 字节；沿用原正式签名，无 QA 页面入口。
 
-证据目录：`C:/Users/777i/Documents/Codex/2026-10-05/ke/outputs/Cleos-0.41.170-journey-topics`。
+证据目录：`<本机证据目录>`。
 
 第二阶段尚未整体完成。下一步是阶段 D 的中文固定来源核对与接入，再做阶段 E 的四空间联查。

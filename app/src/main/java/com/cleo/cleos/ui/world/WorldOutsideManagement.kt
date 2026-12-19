@@ -8,6 +8,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cleo.cleos.ui.common.GlassDialog
 import com.cleo.cleos.data.WorldOutside
 import com.cleo.cleos.data.WorldOutsideSelection
 import com.cleo.cleos.data.db.*
@@ -69,11 +70,15 @@ internal fun WorldOutsideManagement(ta: CompanionEntity?, outside: List<WorldArt
         }
     }
     plan?.let { expected ->
-        AlertDialog(onDismissRequest = { plan = null }, title = { Text("移除 ${expected.articles.size} 条见闻？") },
-            text = { Text(expected.articles.take(3).joinToString("\n") { "《${it.title}》" } +
+        GlassDialog(
+            onDismissRequest = { plan = null },
+            title = "移除 ${expected.articles.size} 条见闻？",
+            message = expected.articles.take(3).joinToString("\n") { "《${it.title}》" } +
                 (if (expected.articles.size > 3) "\n等 ${expected.articles.size} 条见闻" else "") +
-                "\n\n将删除所选摘要、${expected.pictures.size} 张配图、${expected.notes.size} 条关联阅读笔记和 ${expected.looks.size} 条看图记录，无法恢复。\n\n书房、未选中的见闻和私人相册会保留。") },
-            confirmButton = { TextButton(onClick = {
+                "\n\n将删除所选摘要、${expected.pictures.size} 张配图、${expected.notes.size} 条关联阅读笔记和 ${expected.looks.size} 条看图记录，无法恢复。\n\n书房、未选中的见闻和私人相册会保留。",
+            confirmLabel = "确认移除",
+            danger = true,
+            onConfirm = {
                 plan = null
                 c.appScope.launch {
                     try {
@@ -86,8 +91,8 @@ internal fun WorldOutsideManagement(ta: CompanionEntity?, outside: List<WorldArt
                         if (navigation.selectedId.value == expected.owner) notice = "这次移除未完成；见闻或关联笔记可能已变化，请重新核对后确认。"
                     }
                 }
-            }) { Text("确认移除", color = p.error) } },
-            dismissButton = { TextButton(onClick = { plan = null }) { Text("取消") } })
+            },
+        )
     }
 }
 

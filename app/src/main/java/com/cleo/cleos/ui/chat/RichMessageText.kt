@@ -76,6 +76,35 @@ internal object MessageTypesetter {
     data class Picture(val raw: String, val bitmap: Bitmap)
     data class Result(val text: Spanned, val pictures: List<Picture>)
 
+    /**
+     * Finished messages are typeset once and then read again when the list scrolls back to them,
+     * and a reply being written comes through here many times a second. Parsing markdown, laying
+     * out links and building the Markwon instance each time is most of what the chat spends while
+     * a TA types, so the finished results are kept.
+     */
+    private data class RenderKey(val source: String, val px: Float, val ink: Int, val colors: Boolean, val width: Int)
+    private val rendered = object : LruCache<RenderKey, Result>(48) {}
+    /** Building a Markwon is not cheap, and its theme depends on the size and colour of the text. */
+    private data class ThemeKey(val px: Float, val ink: Int)
+    private val markwons = object : LruCache<ThemeKey, Markwon>(6) {}
+    private fun markwon(context: Context, px: Float, ink: Int): Markwon {
+        val key = ThemeKey(px, ink)
+        return markwons.get(key) ?: Markwon.builder(context.applicationContext).usePlugin(object : AbstractMarkwonPlugin() {
+            override fun configureTheme(builder: MarkwonTheme.Builder) {
+                builder.headingTextSizeMultipliers(floatArrayOf(1.12f, 1.08f, 1.04f, 1f, 1f, 1f))
+                    .headingBreakHeight(0).blockMargin((px * .8f).roundToInt())
+                    .codeTextColor(ink).codeBlockTextColor(ink).linkColor(ink)
+            }
+            override fun configureVisitor(builder: MarkwonVisitor.Builder) {
+                builder.on(MarkdownImage::class.java) { visitor, image -> visitor.visitChildren(image) }
+                builder.on(HtmlInline::class.java) { visitor, node -> visitor.builder().append(node.literal) }
+                builder.on(HtmlBlock::class.java) { visitor, node -> visitor.builder().append(node.literal) }
+                builder.on(SoftLineBreak::class.java) { visitor, _ -> visitor.builder().append('\n') }
+                builder.on(HardLineBreak::class.java) { visitor, _ -> visitor.builder().append('\n') }
+            }
+        }).build().also { markwons.put(key, it) }
+    }
+
     private fun tint(name: String?, ink: Int, enabled: Boolean): Int {
         if (!enabled || name == null) return ink
         val darkInk = androidx.core.graphics.ColorUtils.calculateLuminance(ink) < .45
@@ -90,21 +119,10 @@ internal object MessageTypesetter {
     }
 
     suspend fun render(context: Context, source: String, px: Float, ink: Int, colors: Boolean, width: Int): Result = withContext(worker) {
+        val key = RenderKey(source, px, ink, colors, width)
+        rendered.get(key)?.let { return@withContext it }
         val plan = MessageMarkup.scan(source)
-        val markwon = Markwon.builder(context.applicationContext).usePlugin(object : AbstractMarkwonPlugin() {
-            override fun configureTheme(builder: MarkwonTheme.Builder) {
-                builder.headingTextSizeMultipliers(floatArrayOf(1.12f, 1.08f, 1.04f, 1f, 1f, 1f))
-                    .headingBreakHeight(0).blockMargin((px * .8f).roundToInt())
-                    .codeTextColor(ink).codeBlockTextColor(ink).linkColor(ink)
-            }
-            override fun configureVisitor(builder: MarkwonVisitor.Builder) {
-                builder.on(MarkdownImage::class.java) { visitor, image -> visitor.visitChildren(image) }
-                builder.on(HtmlInline::class.java) { visitor, node -> visitor.builder().append(node.literal) }
-                builder.on(HtmlBlock::class.java) { visitor, node -> visitor.builder().append(node.literal) }
-                builder.on(SoftLineBreak::class.java) { visitor, _ -> visitor.builder().append('\n') }
-                builder.on(HardLineBreak::class.java) { visitor, _ -> visitor.builder().append('\n') }
-            }
-        }).build()
+        val markwon = markwon(context, px, ink)
         val text = SpannableStringBuilder(markwon.toMarkdown(plan.markdown))
         val pictures = mutableListOf<Picture>()
         fun replaceStyle(at: Int, length: Int, fragment: LatexTextStyles.Fragment) {
@@ -176,7 +194,7 @@ internal object MessageTypesetter {
         sanitizeLinks()
         Linkify.addLinks(text, Linkify.WEB_URLS)
         sanitizeLinks()
-        Result(text, pictures)
+        Result(text, pictures).also { rendered.put(key, it) }
     }
 
     internal fun safeUrl(url: String): Boolean = runCatching {
@@ -223,9 +241,11 @@ internal fun RichMessageText(source: String, color: Color, style: TextStyle, mod
     var enlarged by remember(source, color, px) { mutableStateOf<MessageTypesetter.Picture?>(null) }
     BoxWithConstraints(modifier) {
         val width = with(density) { maxWidth.toPx() }.let { if (it.isFinite()) it.toInt() else 1000 }
+        // The text already typeset stays up while the next version is prepared: blanking it first
+        // made the bubble drop back to plain text and back again on every change.
         val result by produceState<MessageTypesetter.Result?>(null, source, px, color, options.colors, width) {
-            value = null
             value = runCatching { MessageTypesetter.render(context, source, px, color.toArgb(), options.colors, width) }.getOrNull()
+                ?: value
         }
         val ready = result
         if (ready == null) fallback() else AndroidView(

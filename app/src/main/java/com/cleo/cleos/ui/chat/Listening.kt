@@ -69,6 +69,13 @@ internal val ListeningBarSpace = 58.dp
 internal const val PAUSED_SHOWN_MS = 10 * 60_000L
 
 /**
+ * How long the bar stays when the player says nothing of what it plays: the moment between two
+ * songs, when most players report no song at all. Long enough to cover it, short enough that a
+ * player that has really stopped takes the bar away almost at once.
+ */
+internal const val NULL_GRACE_MS = 1_200L
+
+/**
  * What is playing, at the top of the chat while 一起听歌 is on: the cover as a record, the song,
  * the line being sung, and pause and next without leaving. Tapping the rest opens the
  * player itself. The line moves on by the clock, from where the player last said it was; no one
@@ -103,7 +110,11 @@ internal fun ListeningBar(
         modifier
             .widthIn(max = 460.dp)
             .fillMaxWidth()
-            .liquidGlass(backdrop, palette.input, GlassShape.Capsule)
+            // Without the colour split the other glass has. The rim is where the surface refracts
+            // hardest, and there red and blue are sampled a few dp apart, so any edge under the
+            // card came out as a yellow line with a green one beneath it: an outline round the
+            // card that read as a fault in the drawing rather than as glass.
+            .liquidGlass(backdrop, palette.input.copy(dispersion = 0f), GlassShape.Capsule)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onOpen)
             .padding(start = 7.dp, end = 5.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

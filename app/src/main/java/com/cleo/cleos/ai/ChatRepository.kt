@@ -23,8 +23,10 @@ import com.cleo.cleos.data.MessageThought
 import com.cleo.cleos.data.MessageThoughts
 import com.cleo.cleos.data.PatRecord
 import com.cleo.cleos.data.Pats
+import com.cleo.cleos.data.ResumeLine
 import com.cleo.cleos.data.SecretStore
 import com.cleo.cleos.data.SettingsRepository
+import com.cleo.cleos.data.SplitMode
 import com.cleo.cleos.data.StickerBook
 import com.cleo.cleos.data.StickerText
 import com.cleo.cleos.data.db.AppDatabase
@@ -125,6 +127,15 @@ class ChatRepository(
     /** The replies being written, by conversation. */
     private val _streaming = MutableStateFlow<Map<Long, StreamingReply>>(emptyMap())
     val streaming: StateFlow<Map<Long, StreamingReply>> = _streaming.asStateFlow()
+    /**
+     * A provider can hand over a delta every few milliseconds. Each one that reaches the screen
+     * rebuilds the whole chat state, the row list and the live bubble's markup, so publishing them
+     * all costs far more than showing them: the text would appear to arrive in fits. So only one
+     * frame's worth goes out per [STREAM_FRAME_MS]; whatever came in between waits here, and the
+     * last one always gets through, so nothing is ever lost.
+     */
+    private val lastShown = ConcurrentHashMap<Long, Long>()
+    private val pendingShown = ConcurrentHashMap<Long, StreamingReply>()
 
     /** A message found somewhere else (a search) that the chat should bring into view. */
     data class Focus(val conversationId: Long, val messageId: Long)
@@ -331,15 +342,52 @@ class ChatRepository(
         }
     }
 
-    private fun show(reply: StreamingReply) = _streaming.update { it + (reply.conversationId to reply) }
+    private fun show(reply: StreamingReply) {
+        val id = reply.conversationId
+        val now = System.currentTimeMillis()
+        val since = now - (lastShown[id] ?: 0L)
+        if (since >= STREAM_FRAME_MS) {
+            lastShown[id] = now
+            pendingShown.remove(id)
+            publish(reply)
+            return
+        }
+        // A frame is already out. Keep the newest of what follows and let the one timer that is
+        // running (started by the first of them) put it out when the frame is over.
+        if (pendingShown.put(id, reply) != null) return
+        scope.launch {
+            delay(STREAM_FRAME_MS - since)
+            pendingShown.remove(id)?.let { publish(it) }
+        }
+    }
 
-    private fun hide(conversationId: Long) = _streaming.update { it - conversationId }
+    private fun publish(reply: StreamingReply) {
+        lastShown[reply.conversationId] = System.currentTimeMillis()
+        _streaming.update { it + (reply.conversationId to reply) }
+    }
 
-    suspend fun newConversation(companionId: Long): Long {
+    private fun hide(conversationId: Long) {
+        pendingShown.remove(conversationId)
+        lastShown.remove(conversationId)
+        _streaming.update { it - conversationId }
+    }
+
+    suspend fun newConversation(companionId: Long, sereinWindowId: String? = null): Long {
         val now = System.currentTimeMillis()
         return db.conversations().insert(
-            ConversationEntity(title = DEFAULT_TITLE, createdAt = now, updatedAt = now, companionId = companionId),
+            ConversationEntity(
+                title = DEFAULT_TITLE, createdAt = now, updatedAt = now,
+                companionId = companionId, sereinWindowId = sereinWindowId,
+            ),
         )
+    }
+
+    /**
+     * Puts this conversation into a Serein window without starting a new one: the next request
+     * says which window it belongs to, and `/resume` then continues in this same chat.
+     */
+    suspend fun enterSereinWindow(conversationId: Long, windowId: String) {
+        db.conversations().setSereinWindow(conversationId, windowId)
     }
 
     /**
@@ -439,7 +487,7 @@ class ChatRepository(
      * stopped for a moment ([answerSoon]). [quote]: the message this one answers. False only
      * when there is nothing to send.
      */
-    fun send(conversationId: Long, text: String, pictures: List<MessageImage> = emptyList(), quote: MessageQuote? = null, diaryRequestId: Long? = null, feedShare: FeedShare? = null, letterRequested: Boolean = false): Boolean {
+    fun send(conversationId: Long, text: String, pictures: List<MessageImage> = emptyList(), quote: MessageQuote? = null, diaryRequestId: Long? = null, feedShare: FeedShare? = null, letterRequested: Boolean = false, thought: String? = null): Boolean {
         val shared = feedShare?.copy(caption = text.trim())
         val content = shared?.let(FeedShares::text) ?: text.trim()
         if (content.isEmpty() && pictures.isEmpty()) return false
@@ -461,11 +509,16 @@ class ChatRepository(
                     quote = quote?.let(MessageQuotes::encode),
                     feedShare = shared?.let(FeedShares::encode),
                     letterRequested = letterRequested && shared == null && pictures.isEmpty(),
+                    // Written by the person before sending; the TA reads it with this turn.
+                    userThought = thought,
                 ),
             )
             val conversation = db.conversations().get(conversationId)
             if (conversation != null && conversation.title == DEFAULT_TITLE) {
-                db.conversations().rename(conversationId, StickerText.plain(content).lineSequence().first().take(24).ifBlank { "[图片]" })
+                // A window change names the chat after what it is, not after the command.
+                val title = if (ResumeLine.of(content) != null) "换窗"
+                else StickerText.plain(content).lineSequence().first().take(24).ifBlank { "[图片]" }
+                db.conversations().rename(conversationId, title)
             }
             db.conversations().touch(conversationId, at)
             answerSoon(conversationId)
@@ -578,6 +631,33 @@ class ChatRepository(
         }
     }
 
+    fun editAssistant(messageId: Long, text: String, thought: String?, done: (String?) -> Unit) {
+        val content = text.trim()
+        scope.launch {
+            val current = db.messages().get(messageId)
+            val problem = when {
+                current == null -> "这条消息已经不存在了"
+                current.role != "assistant" -> "只能编辑 TA 的回复"
+                content.isBlank() -> "回复内容不能为空"
+                content.length > 40_000 || (thought?.length ?: 0) > 40_000 -> "内容太长了，没有保存"
+                content == current.content &&
+                    thought?.trim().orEmpty() == MessageThoughts.decode(current.thought)?.text?.trim().orEmpty() -> "内容还没有变化"
+                else -> null
+            }
+            if (problem != null) { done(problem); return@launch }
+            val kept = MessageThoughts.decode(current!!.thought)
+            val nextThought = thought?.trim()?.takeIf { it.isNotBlank() }?.let {
+                MessageThoughts.encode(MessageThought(it, kept?.ms ?: current.createdAt))
+            }
+            db.withTransaction {
+                db.messages().setAssistantEdit(messageId, content, nextThought)
+                // The saved translation belongs to the old thinking.
+                db.thoughtTranslations().clearFor(messageId)
+            }
+            done(null)
+        }
+    }
+
     fun editMessage(original: MessageEntity, text: String, done: (String?) -> Unit) {
         val shared = FeedShares.decode(original.feedShare)?.copy(caption = text.trim())
         val content = shared?.let(FeedShares::text) ?: text.trim()
@@ -676,27 +756,30 @@ class ChatRepository(
         val ta = taOf(conversation)
         val settings = TaVoices.effective(settings.current(), ta)
         val history = com.cleo.cleos.data.InstantLetterData.resolve(
-            Recap.sent(prefix, settings.historySize), db.letters().allFor(ta.id), ta.id,
+            Recap.sent(prefix, settings), db.letters().allFor(ta.id), ta.id,
         )
         val user = history.lastOrNull { it.role == "user" }
         val route = ta.modelFor(heard = user?.audio != null)
         val key = secrets.key(route.baseUrl)?.takeIf { it.isNotBlank() } ?: throw ChatException("还没有填写 API Key")
-        val endpoint = ApiEndpoint(route.baseUrl, key, route.model)
+        val endpoint = ApiEndpoint(
+            route.baseUrl, key, route.model,
+            windowId = db.conversations().get(conversation)?.sereinWindowId,
+        )
         val groups = groupsFor(settings, ta)
-        val memories = if (ToolGroup.Memory in groups) db.memories().allFor(ta.id) else emptyList()
         val lore = if (ToolGroup.Lore in groups) db.lore().allFor(ta.id) else emptyList()
         val study = studyMemory(settings, ta)
         val literal = WakeOutput.allowsLiteral(user?.content.orEmpty())
         val (stickers, sendStickers) = stickersFor(settings)
-        var sendMessages = ToolGroup.Messages in groups
-        var pictures = history.any { it.role == "user" && it.images != null }
+        var sendMessages = ToolGroup.Messages in groups && settings.splitMode != SplitMode.Punctuation
+        // Either side may have sent the pictures: the tool rows hold what the TA generated or sent.
+        var pictures = history.any { it.images != null }
         var thinking = ta.deepThinking
         val usage = java.util.concurrent.atomic.AtomicReference(com.cleo.cleos.data.MessageUsage(model = route.model))
         while (true) {
             val specs = if (sendMessages) listOf(ToolSpecs.sendMessage) else emptyList()
             val prompt = prepare(Prompt.messages(settings, ta, history, ZonedDateTime.now(),
                 tools = if (sendMessages) setOf(ToolGroup.Messages) else emptySet(), images = pictures,
-                memories = memories, lore = lore, studyMemory = study,
+                lore = lore, studyMemory = study,
                 stickers = stickers, sendStickers = sendStickers, calls = callsOutside(history),
                 preserveReasoning = Thinking.keepsToolReasoning(route.model),
             ))
@@ -905,19 +988,18 @@ class ChatRepository(
         val conversation = db.conversations().get(conversationId) ?: throw ChatException("这段对话已经删了")
         val endpoint = ApiEndpoint(use.baseUrl, key, use.model)
         val endpointKey = endpoint.chatUrl + "|" + endpoint.model
-        val history = Recap.sent(letterHistory(conversation), s.historySize)
+        val history = Recap.sent(letterHistory(conversation), s)
         val literalAllowed = instruction == null && WakeOutput.allowsLiteral(history.lastOrNull { it.role == "user" }?.content.orEmpty())
         // First answer to an incoming call: greet before doing calendar/memory tool round trips.
         // Later turns keep their usual call tools and the same full conversation context.
         var groups = if (greeting) emptySet() else groupsFor(s, ta) intersect CALL_TOOLS
-        val memories = if (ToolGroup.Memory in s.tools) db.memories().allFor(ta.id) else emptyList()
         val lore = if (ToolGroup.Lore in s.tools) db.lore().allFor(ta.id) else emptyList()
         val study = studyMemory(s, ta)
         // The person's stickers in what came before, told in words: none are sent on the phone.
         val stickers = StickerBook(db.stickers().all())
         val calls = callsOutside(history)
         fun build() = Prompt.messages(
-            s, ta, history, ZonedDateTime.now(), groups, false, memories, conversation.recap, stickers = stickers, call = callId, calls = calls,
+            s, ta, history, ZonedDateTime.now(), groups, false, conversation.recap, stickers = stickers, call = callId, calls = calls,
             lore = lore, studyMemory = study, studyBackground = instruction != null,
             preserveReasoning = Thinking.keepsToolReasoning(use.model),
         ).let { if (instruction != null) Prompt.withWake(it, instruction) else it }
@@ -925,7 +1007,7 @@ class ChatRepository(
         val said = StringBuilder()
         var rounds = 0
         while (true) {
-            val step = callStep(conversationId, callId, endpoint, messages, tools.specs(groups), mayRefuse = rounds == 0 && groups.isNotEmpty(),
+            val step = callStep(conversationId, callId, endpoint, messages, tools.specs(groups, splitMode = s.splitMode), mayRefuse = rounds == 0 && groups.isNotEmpty(),
                 proactive = instruction != null, literalAllowed = literalAllowed, onFirstText = onFirstText) {
                 said.append(it)
                 say(it)
@@ -1185,9 +1267,10 @@ class ChatRepository(
         val key = secrets.key(ta.apiBaseUrl)
         if (key.isNullOrBlank()) return WakeResult.Failed("还没填 API Key")
         val conversation = db.conversations().get(conversationId) ?: return WakeResult.Failed("对话已经删了")
-        val endpoint = ApiEndpoint(ta.apiBaseUrl, key, ta.apiModel)
+        val endpoint = ApiEndpoint(ta.apiBaseUrl, key, ta.apiModel, windowId = conversation.sereinWindowId)
         val endpointKey = endpoint.chatUrl + "|" + endpoint.model
-        val history = Recap.sent(letterHistory(conversation), s.historySize)
+        val history = Recap.sent(letterHistory(conversation), s)
+        val interactions = runCatching { db.interactions().recent(conversationId, history.firstOrNull()?.createdAt ?: 0L) }.getOrDefault(emptyList())
         val wakeLetterAnchor=db.messages().newest(conversationId,UNANSWERED_LOOKBACK).firstOrNull{it.role=="user"}?.id
         val now = ZonedDateTime.now()
         val since = System.currentTimeMillis()
@@ -1199,15 +1282,14 @@ class ChatRepository(
         var groups = groupsFor(s, ta) - ToolGroup.Music - ToolGroup.Feed - ToolGroup.FeedActions - ToolGroup.Photos
         if (!freeVisit) groups = groups - ToolGroup.FreeVisit
         var thinking = ta.deepThinking && endpointKey !in refusesThinking
-        val memories = if (ToolGroup.Memory in s.tools) db.memories().allFor(ta.id) else emptyList()
         val lore = if (ToolGroup.Lore in s.tools) db.lore().allFor(ta.id) else emptyList()
         val study = studyMemory(s, ta)
         val (stickers, sendStickers) = stickersFor(s)
         val calls = callsOutside(history)
         fun build() = Prompt.withWake(
-            Prompt.messages(s, ta, history, now, groups, false, memories, conversation.recap, stickers = stickers, sendStickers = sendStickers, calls = calls, lore = lore,
+            Prompt.messages(s, ta, history, now, groups, false, conversation.recap, stickers = stickers, sendStickers = sendStickers, calls = calls, lore = lore,
                 studyMemory = study, instantLetters = lettersAllowed, studyBackground = true,
-                preserveReasoning = Thinking.keepsToolReasoning(endpoint.model)),
+                preserveReasoning = Thinking.keepsToolReasoning(endpoint.model), interactions = interactions),
             instruction + if(incomingAllowed) "\n你也可以自主选择用 request_call 邀请一次语音通话。只有确实想通过声音聊时才邀请，成功后直接结束本次回复，等待对方决定。" else "",
         )
         var messages = build()
@@ -1223,7 +1305,7 @@ class ChatRepository(
         try {
             while (true) {
                 val mayRefuse = rounds == 0 && (groups.isNotEmpty() || thinking)
-                when (val step = step(conversationId, endpoint, messages, tools.specs(groups,incomingAllowed,lettersAllowed), mayRefuse, thinking, showThought = ta.deepThinking, wake = true,
+                when (val step = step(conversationId, endpoint, messages, tools.specs(groups,incomingAllowed,lettersAllowed, s.splitMode), mayRefuse, thinking, showThought = ta.deepThinking, wake = true,
                     onRequest = { activities.request(activity) }, background = background,
                     // Follow-up anchors stop matching after our own first tool message is saved.
                     allowed = if (rounds == 0) allowed else { { true } },
@@ -1298,7 +1380,8 @@ class ChatRepository(
         // What isn't folded into the recap yet, as much of it as the window takes. The recap
         // stands in for everything before.
         val conversation = db.conversations().get(conversationId)
-        val history = if (conversation == null) emptyList() else Recap.sent(letterHistory(conversation), s.historySize)
+        val history = if (conversation == null) emptyList() else Recap.sent(letterHistory(conversation), s)
+        val interactions = runCatching { db.interactions().recent(conversationId, history.firstOrNull()?.createdAt ?: 0L) }.getOrDefault(emptyList())
         val literalAllowed = WakeOutput.allowsLiteral(history.lastOrNull { it.role == "user" }?.content.orEmpty())
         // Something said aloud is answered by the model the TA has for words heard, when it has one.
         val use = ta.modelFor(heard = history.lastOrNull { it.role == "user" }?.audio != null)
@@ -1320,7 +1403,7 @@ class ChatRepository(
         // a reply is coming, with stop.
         show(StreamingReply(conversationId, "", thinking = false, awaitingThinking = ta.deepThinking))
         try {
-            val endpoint = ApiEndpoint(use.baseUrl, key, use.model)
+            val endpoint = ApiEndpoint(use.baseUrl, key, use.model, windowId = conversation?.sereinWindowId)
             val endpointKey = endpoint.chatUrl + "|" + endpoint.model
             // What this reply takes in: whatever the person sends from here on is answered after it.
             history.lastOrNull { it.role == "user" }?.let { m -> answeredUpTo.merge(conversationId, m.createdAt) { a, b -> maxOf(a, b) } }
@@ -1332,10 +1415,10 @@ class ChatRepository(
             val lettersAllowed = InstantLetterRules.offered(ta.instantLetterMode)
             // The tools of the MCP services switched on come along whenever tools do.
             var outside = mcp.tools()
-            var withImages = endpointKey !in refusesImages && history.any { it.role == "user" && it.images != null }
+            // Either side may have sent the pictures: the tool rows hold what the TA generated or sent.
+            var withImages = endpointKey !in refusesImages && history.any { it.images != null }
             var thinking = ta.deepThinking && endpointKey !in refusesThinking
             // What the TA remembers, read once for this reply.
-            val memories = if (ToolGroup.Memory in s.tools) db.memories().allFor(ta.id) else emptyList()
             val study = studyMemory(s, ta)
             // What the world book of this TA says, read in the same breath; it is only a list of
             // names until the TA looks one up.
@@ -1349,11 +1432,12 @@ class ChatRepository(
             val (stickers, sendStickers) = stickersFor(s)
             val calls = callsOutside(history)
             fun build() = Prompt.messages(
-                s, ta, history, now, groups, withImages, memories, recap, outside, due.map { it.what }, heard, stickers, sendStickers, calls = calls,
+                s, ta, history, now, groups, withImages, recap, outside, due.map { it.what }, heard, stickers, sendStickers, calls = calls,
                 lore = lore, studyMemory = study,
                 preserveReasoning = Thinking.keepsToolReasoning(endpoint.model),
                 incomingCalls = incomingAllowed, instantLetters = lettersAllowed,
                 textReply = history.lastOrNull { it.role == "user" }?.audio == null,
+                interactions = interactions,
             )
             var messages = prepare(build())
             var rounds = 0
@@ -1368,12 +1452,22 @@ class ChatRepository(
             val imageBudget = McpImages.Budget()
             // Every request this reply makes adds its cost; the total goes under its last bubble.
             val usage = java.util.concurrent.atomic.AtomicReference(com.cleo.cleos.data.MessageUsage(model = endpoint.model))
+            // One retry budget for this whole reply, shared by all its tool rounds. The front
+            // desk had none: a connection dying before the first byte just showed a red error,
+            // while a wake already retried. One token of reasoning counts as "received", so a
+            // reply that has begun is never replayed — only a request that got nothing at all.
+            val retry = BackgroundRequest()
             try {
             while (true) {
                 val mayRefuse = rounds == 0 && (groups.isNotEmpty() || outside.isNotEmpty() || withImages || thinking)
-                val specs = tools.specs(groups,incomingAllowed,lettersAllowed) + outside.map { it.spec }
+                // Punctuation mode: the app cuts the finished reply, so the model never gets
+                // send_message here. Other tools of the Messages group (reactions) stay available.
+                val offered = tools.specs(groups,incomingAllowed,lettersAllowed, s.splitMode)
+                val specs = offered + outside.map { it.spec }
                 when (val step = step(conversationId, endpoint, messages, specs, mayRefuse, thinking, showThought = ta.deepThinking,
                     onUsage = { u -> usage.updateAndGet { it + u } },
+                    background = retry,
+                    onRetry = { _ -> show(StreamingReply(conversationId, "", thinking = false, activity = "网络不太好，正在重连…")) },
                     literalAllowed = literalAllowed)) {
                     is Step.Ended -> {
                         if (step.ok) done()
@@ -1481,7 +1575,13 @@ class ChatRepository(
 
     /** Pictures become data: URLs just before sending; one that can't be read is left out. */
     private suspend fun prepare(messages: List<ApiMessage>): List<ApiMessage> = messages.map { m ->
-        if (m.images.isEmpty()) m else m.copy(images = m.images.mapNotNull { images.dataUrl(it) })
+        if (m.images.isEmpty()) return@map m
+        val ready = m.images.mapNotNull { images.dataUrl(it) }
+        // A picture that would not read is said out loud. Dropped in silence, the model is told
+        // it was attached, gets nothing, and answers that it cannot see it.
+        val lost = m.images.size - ready.size
+        if (lost == 0) m.copy(images = ready)
+        else m.copy(images = ready, content = m.content + "\n（有 $lost 张图没能读出来，这次没附上）")
     }
 
     private sealed interface Step {
@@ -1615,6 +1715,14 @@ class ChatRepository(
                 // now as a bubble too, and the other calls only after the messages (runTools):
                 // a call has to stay right before its results.
                 val speaks = !letterCall && calls.any { it.name in ToolSpecs.speaking }
+                // Some models write the same words as ordinary text and also call send_message /
+                // send_voice with them. Kept as a preamble too, one sentence turns into two bubbles
+                // and the thinking lands on both rows; the tool bubbles already carry the words, so
+                // a plain-text copy that only repeats them is dropped here.
+                val spoken = if (speaks) calls.filter { it.name in ToolSpecs.speaking }.mapNotNull { call ->
+                    runCatching { ToolArgs.parse(call.arguments)?.let { ToolArgs.text(it, "text") }?.trim() }.getOrNull()
+                } else emptyList()
+                val keptBody = if (speaks && SpokenText.repeatsSpoken(visibleBody, spoken)) "" else visibleBody
                 val id = when {
                     !speaks -> db.messages().insert(
                         MessageEntity(
@@ -1628,12 +1736,12 @@ class ChatRepository(
                             proactive = wake,
                         ),
                     )
-                    visibleBody.isBlank() -> null
+                    keptBody.isBlank() -> null
                     else -> db.messages().insert(
                         MessageEntity(
                             conversationId = conversationId,
                             role = "assistant",
-                            content = visibleBody,
+                            content = keptBody,
                             createdAt = startedAt,
                             reasoning = sentBack.takeUnless { wake },
                             thought = shown?.let(MessageThoughts::encode),
@@ -1642,8 +1750,9 @@ class ChatRepository(
                     )
                 }
                 db.conversations().touch(conversationId, System.currentTimeMillis())
-                // Nothing stored yet: the first message sent takes the thinking along.
-                Step.Called(ApiMessage("assistant", visibleBody, calls, reasoning = sentBack), savedId = id, thought = shown.takeIf { id == null })
+                // Nothing stored yet: the first message sent takes the thinking along. When a
+                // preamble row was stored with the thinking, the sent bubbles must not repeat it.
+                Step.Called(ApiMessage("assistant", keptBody, calls, reasoning = sentBack), savedId = id, thought = shown.takeIf { id == null })
             } else if (wake) {
                 Step.Said(text.toString(), error, shown, reasoning.toString().ifEmpty { null })
             } else {
@@ -1687,11 +1796,15 @@ class ChatRepository(
         val said = step.message.content
         val (sends, others) = step.message.toolCalls.partition { it.name in ToolSpecs.speaking }
         val results = HashMap<String, ApiMessage>()
+        // Pictures a tool looked at for the model: the tool message itself stays words, so they
+        // go in one user message after the results, where every service takes them.
+        val looked = mutableListOf<String>()
         var previous = said.takeIf { it.isNotBlank() }
         var sent = 0
         var invited = false
-        // The step's thinking, while nothing it put in the chat has it yet.
-        var thought = step.thought?.takeUnless { wake }?.let(MessageThoughts::encode)
+        // The step's thinking, while nothing it put in the chat has it yet. A preamble row
+        // saved by step() already carries it; the first sent message must not show it again.
+        var thought = step.thought?.takeUnless { wake || step.savedId != null }?.let(MessageThoughts::encode)
         // What the person said lately, newest first: what a message's quote is looked up in.
         var recent: List<MessageEntity>? = null
         suspend fun quoteIn(args: JsonObject?): MessageQuote? {
@@ -1711,6 +1824,15 @@ class ChatRepository(
                 words.isEmpty() -> "没有内容，没发出去。"
                 sent >= MAX_MESSAGES -> "一次最多发 $MAX_MESSAGES 条，这条没发出去。"
                 else -> {
+                    // A voice message is spoken with its tone tags ([softly], [laughs]); what is
+                    // stored and shown is the same line without them, so the bubble reads like
+                    // something a person said rather than a script. The count is taken first, by
+                    // the same rule, and kept with the recording: the words lose their tags but
+                    // how many there were is the only sign of how freely the voice is being used.
+                    // Only where the manual was in play: another engine is told nothing about tags,
+                    // so its zero would be a fact about the setting, not about how the voice talks.
+                    val tags = if (call.name == ToolSpecs.sendVoice.name && SpeechTags.supported(s)) SpeechTags.count(words) else null
+                    val shown = if (call.name == ToolSpecs.sendVoice.name) SpeechTags.strip(words).ifEmpty { words } else words
                     previous?.let {
                         // Typing the next one: the dots, for a moment that grows a little with what was just said.
                         if (!quiet) show(StreamingReply(conversationId, said, thinking = false, savedId = step.savedId.takeIf { said.isNotEmpty() }))
@@ -1723,7 +1845,7 @@ class ChatRepository(
                     if (call.name == ToolSpecs.sendVoice.name) {
                         if (!quiet) show(StreamingReply(conversationId, said, thinking = false, savedId = step.savedId.takeIf { said.isNotEmpty() }, activity = "在录语音"))
                         try {
-                            voice = speaker.speak(s, words)
+                            voice = speaker.speak(s, if (SpeechTags.supported(s)) words else shown)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -1738,9 +1860,9 @@ class ChatRepository(
                             MessageEntity(
                                 conversationId = conversationId,
                                 role = "assistant",
-                                content = words,
+                                content = shown,
                                 createdAt = at,
-                                audio = voice?.let(MessageAudios::encode),
+                                audio = voice?.copy(tags = tags)?.let(MessageAudios::encode),
                                 thought = thought,
                                 reasoning = step.message.reasoning.takeIf { !wake && sent == 0 && step.savedId == null },
                                 quote = quote?.let(MessageQuotes::encode),
@@ -1752,7 +1874,7 @@ class ChatRepository(
                     }
                     thought = null
                     why?.let { note(conversationId, "语音没做出来（$it），这句改成了文字") }
-                    previous = words
+                    previous = shown
                     sent++
                     if (why != null) "语音没做出来（$why），这句已经改成文字发出去了。" else ToolSpecs.SENT
                 }
@@ -1795,8 +1917,10 @@ class ChatRepository(
                 else if (outer != null) runOutside(conversationId, outer, call, live, ai)
                 else if(call.name==ToolSpecs.requestCall.name && !(incomingAllowed && inCall==null))
                     ToolOutcome("本次没有开放主动来电，请先确认这位 TA 的开关；通话中也不能再邀请来电。本次没有发起来电。","")
-                else if (call.name in setOf(ToolSpecs.searchPhotos.name, ToolSpecs.sharePhoto.name) && (wake || inCall != null))
-                    ToolOutcome("找照片只在普通聊天时可用，后台唤醒和电话中不会找图或发送图片。", "找照片没成：当前场景不可用")
+                else if (call.name in setOf(ToolSpecs.searchPhotos.name, ToolSpecs.sharePhoto.name, ToolSpecs.generatePhoto.name) && (wake || inCall != null))
+                    ToolOutcome("找照片和生图只在普通聊天时可用，后台唤醒和电话中不会找图、生图或发送图片。", "找照片没成：当前场景不可用")
+                else if (call.name == ToolSpecs.generatePhoto.name && imageBudget.remaining <= 0)
+                    ToolOutcome("本次图片数量已达上限，没有生成这张图。", "拍照片没成：本次图片已达上限")
                 else if (call.name == ToolSpecs.sharePhoto.name && imageBudget.remaining <= 0)
                     ToolOutcome("本次图片数量已达上限，没有下载或发出这张照片。", "分享照片没成：本次图片已达上限")
                 else tools.run(call, s, conversationId, companionId)
@@ -1855,9 +1979,14 @@ class ChatRepository(
                     )
                 }
             }
+            // A tool that looked at pictures hands them back with its result: the model sees
+            // them in this turn, and they are not shown in the chat as a card of their own.
+            looked += outcome.vision
             results[call.id] = ApiMessage("tool", outcome.result, toolCallId = call.id)
         }
-        return step.message.toolCalls.mapNotNull { results[it.id] }
+        return step.message.toolCalls.mapNotNull { results[it.id] } +
+            if (looked.isEmpty()) emptyList()
+            else listOf(ApiMessage("user", "（刚翻的相册照片，画面在下面；说明已经写在工具结果里。）", images = looked.distinct().take(6)))
     }
 
     /** A letter is one atomic delivery, never a batch of send_message/voice/call effects. */
@@ -1961,6 +2090,43 @@ class ChatRepository(
         thought: MessageThought? = null,
         reasoning: String? = null,
     ) {
+        // A successful plain reply can be cut into bubbles by the app. Errors, stopped
+        // replies and empty bodies keep the single-row behaviour they always had.
+        if (error == null && body.isNotBlank() && settings.current().splitMode == SplitMode.Punctuation) {
+            val pieces = MessageSplitter.split(body)
+            if (pieces.size > 1) {
+                var first: Long? = null
+                pieces.forEachIndexed { index, piece ->
+                    val id = db.messages().insert(
+                        MessageEntity(
+                            conversationId = conversationId,
+                            role = "assistant",
+                            content = piece,
+                            createdAt = startedAt + index * 100L,
+                            thought = if (index == 0) thought?.let(MessageThoughts::encode) else null,
+                            reasoning = if (index == 0) reasoning else null,
+                        ),
+                    )
+                    if (first == null) first = id
+                }
+                db.conversations().touch(conversationId, System.currentTimeMillis())
+                val splitHandover = StreamingReply(
+                    conversationId,
+                    pieces.first(),
+                    thinking = false,
+                    savedId = first,
+                    finished = true,
+                    thought = thought?.text.orEmpty(),
+                    thoughtMs = thought?.ms,
+                )
+                show(splitHandover)
+                scope.launch {
+                    delay(1500)
+                    _streaming.update { if (it[conversationId] == splitHandover) it - conversationId else it }
+                }
+                return
+            }
+        }
         if (body.isNotEmpty() || (keepEmpty && error != null)) {
             val id = db.messages().insert(
                 MessageEntity(
@@ -2016,6 +2182,12 @@ class ChatRepository(
 
         private const val HOLD_CHECK = 300L
 
+        /**
+         * How often the reply being written is handed to the screen, however fast its tokens
+         * arrive: about 22 frames a second, which reads as continuous typing.
+         */
+        private const val STREAM_FRAME_MS = 45L
+
         /** How far back to look for what the person said and wasn't answered, or what the TA quotes. */
         private const val UNANSWERED_LOOKBACK = 30
 
@@ -2027,7 +2199,7 @@ class ChatRepository(
          * chat, and leaves the sound alone (music_control would talk over the call).
          */
         private val CALL_TOOLS = setOf(
-            ToolGroup.Todos, ToolGroup.Diary, ToolGroup.AiDiary, ToolGroup.Memory, ToolGroup.Letters, ToolGroup.Weather,
+            ToolGroup.Todos, ToolGroup.Diary, ToolGroup.AiDiary, ToolGroup.Letters, ToolGroup.Weather,
             ToolGroup.Location, ToolGroup.Later, ToolGroup.Alarm, ToolGroup.Calendar, ToolGroup.WorldRecall,
         )
         private const val TOOLS_REFUSED = "接口拒绝了本次工具请求，已改成文字回复。本次没有执行闹钟、待办或外部服务；下一次回复会重新尝试带上已开启的工具。"

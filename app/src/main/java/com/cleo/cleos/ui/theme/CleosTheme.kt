@@ -1,7 +1,6 @@
 package com.cleo.cleos.ui.theme
 
 import android.app.Activity
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,11 +20,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -49,6 +46,7 @@ import com.cleo.cleos.glass.overscan
 import com.cleo.cleos.glass.rememberBackdrop
 import com.cleo.cleos.ui.wallpaper.DefaultWallpaper
 import com.cleo.cleos.ui.wallpaper.WallpaperAnalyzer
+import com.cleo.cleos.ui.wallpaper.WallpaperImages
 import com.cleo.cleos.ui.wallpaper.defaultWallpaperTone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -131,21 +129,23 @@ private fun Wallpaper(file: String?, dark: Boolean, images: ImageStore, backdrop
     val config = LocalConfiguration.current
     val density = LocalDensity.current
     val longEdge = with(density) { max(config.screenWidthDp, config.screenHeightDp).dp.roundToPx() }
-    var bitmap by remember(file) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(file) {
-        bitmap = if (file == null) {
-            null
-        } else {
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    val f = images.file(file)
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeFile(f.path, bounds)
-                    var sample = 1
-                    while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= longEdge) sample *= 2
-                    BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
-                }.getOrNull()
-            }
+    // Read while composing, not in an effect: an effect runs after this frame is already
+    // drawn, which is one frame of the built-in wallpaper. A sixth of the screen decodes in
+    // a few milliseconds and is the right picture straight away; the sharp one follows.
+    val start = remember(file, longEdge) {
+        file?.let { WallpaperImages.cached(it, longEdge) ?: WallpaperImages.coarse(images.file(it), longEdge) }
+    }
+    var bitmap by remember(file, longEdge) { mutableStateOf(start) }
+    LaunchedEffect(file, longEdge) {
+        if (file == null) {
+            WallpaperImages.release()
+            return@LaunchedEffect
+        }
+        if (WallpaperImages.cached(file, longEdge) != null) return@LaunchedEffect
+        val sharp = withContext(Dispatchers.IO) { WallpaperImages.decode(images.file(file), longEdge) }
+        if (sharp != null) {
+            WallpaperImages.keep(file, longEdge, sharp)
+            bitmap = sharp
         }
     }
     val modifier = Modifier.fillMaxSize().overscan(WallpaperOverscan).backdropSource(backdrop)

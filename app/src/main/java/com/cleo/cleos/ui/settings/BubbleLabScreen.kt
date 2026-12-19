@@ -5,7 +5,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -127,10 +126,26 @@ fun BubbleLabScreen(onBack: () -> Unit) {
                     }
                     Chip(if (paddingDetails) "收起精细调整" else "精细调整", paddingDetails) { paddingDetails = !paddingDetails }
                     if (paddingDetails) {
-                        Text("左右留白：${x.roundToInt()}", color = palette.contentSecondary, fontSize = 12.sp)
-                        Slider(x, { x = it }, valueRange = 6f..24f, steps = 17, onValueChangeFinished = { vm.setBubblePadding(x.roundToInt(), y.roundToInt()) })
-                        Text("上下留白：${y.roundToInt()}", color = palette.contentSecondary, fontSize = 12.sp)
-                        Slider(y, { y = it }, valueRange = 4f..16f, steps = 11, onValueChangeFinished = { vm.setBubblePadding(x.roundToInt(), y.roundToInt()) })
+                        SettingSlider(
+                            value = x,
+                            valueRange = 6f..24f,
+                            step = 1f,
+                            label = "左右留白",
+                            valueText = { "${it.roundToInt()} dp" },
+                            onLiveChange = { x = it },
+                            onValueChange = { x = it },
+                            onValueChangeFinished = { vm.setBubblePadding(x.roundToInt(), y.roundToInt()) },
+                        )
+                        SettingSlider(
+                            value = y,
+                            valueRange = 4f..16f,
+                            step = 1f,
+                            label = "上下留白",
+                            valueText = { "${it.roundToInt()} dp" },
+                            onLiveChange = { y = it },
+                            onValueChange = { y = it },
+                            onValueChangeFinished = { vm.setBubblePadding(x.roundToInt(), y.roundToInt()) },
+                        )
                     }
                 }
                 Section("消息间距") {

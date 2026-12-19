@@ -34,14 +34,14 @@
 
 原 43 张表、133 行记录逐行保持，图片哈希、实际 settings.preferences_pb 字节、原序列值和阅读锚点状态恢复。4 篇合成写作及连载关系已清理，新两表为空。自有模拟器与启动进程均已结束，没有关闭其他程序。
 
-APK：C:/Users/777i/Documents/Codex/2026-10-05/ke/outputs/Cleos-notebook-serials/Cleos-0.41.194-release.apk
+APK：<本机证据目录>
 
 SHA-256：13CE5C5FFE18FA97D0C72D3AC0426CC6B1F84BEA7E23AC5AA57178F5078C66B9
 
 原签名：19017bc504cabc4a40b407dba4d1239edd9854cdb7ace2fb451e06f9a0bd95be
 
-证据目录同 APK：RELEASE.json、JVM-RESULTS.json、NATIVE-CHECKS.json、PRESERVATION-RESULTS.json、LOCAL-ACCEPTANCE.json、BACKUP-SUMMARY.json、SOURCE-STAMPS.json 与原生截图。旧手机端口 192.168.5.17:39225 探测不可达，本轮未安装或操作用户手机。
+证据目录同 APK：RELEASE.json、JVM-RESULTS.json、NATIVE-CHECKS.json、PRESERVATION-RESULTS.json、LOCAL-ACCEPTANCE.json、BACKUP-SUMMARY.json、SOURCE-STAMPS.json 与原生截图。旧手机端口 <局域网地址> 探测不可达，本轮未安装或操作用户手机。
 
 ## 后续手机安装
 
-用户随后提供 192.168.5.17:34707，并在调试握手失败后重新配对成功。已核对原设备身份、原签名、无活动编辑/通话/专注/生成，再按已有授权 install -r 更新至 0.41.194 / 271。首次安装时间仍为 2026-09-23 10:52:18，安装包读回 SHA 与上述正式包一致。未启动 App、调用模型或开启权限；用户自行打开体验。证据：PHONE-READINESS.json、PHONE-INSTALL-RESULTS.json。配对码未写入结果文件。
+用户随后提供 <局域网地址>，并在调试握手失败后重新配对成功。已核对原设备身份、原签名、无活动编辑/通话/专注/生成，再按已有授权 install -r 更新至 0.41.194 / 271。首次安装时间仍为 2026-09-23 10:52:18，安装包读回 SHA 与上述正式包一致。未启动 App、调用模型或开启权限；用户自行打开体验。证据：PHONE-READINESS.json、PHONE-INSTALL-RESULTS.json。配对码未写入结果文件。

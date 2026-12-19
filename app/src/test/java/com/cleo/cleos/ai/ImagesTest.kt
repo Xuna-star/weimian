@@ -66,8 +66,61 @@ class ImagesTest {
         // 6 + 4,5 fit in MAX_IMAGES (4); the three older ones would not, so they are named only.
         assertEquals(emptyList<String>(), users[0].images)
         assertTrue(users[0].content.startsWith("（消息编号 #1）\n（早先发的 3 张图"))
-        assertEquals(listOf("4.jpg", "5.jpg"), users[1].images)
-        assertEquals(listOf("6.jpg"), users[2].images)
+        // Every picture this request carries rides on the last user turn, whatever message it
+        // arrived in: relays drop the parts of older messages, and the TA would answer blind.
+        assertEquals(emptyList<String>(), users[1].images)
+        assertEquals(listOf("4.jpg", "5.jpg", "6.jpg"), users[2].images)
+        assertTrue(users[2].content, users[2].content.contains("#3-1、#3-2、#5-1"))
+        // The message it came from still names it, so pointing at one keeps working.
+        assertTrue(users[1].content, users[1].content.contains("#3-1"))
+    }
+
+    @Test
+    fun aPictureStopsGoingOutOnceItIsOutOfTheRoundWindow() {
+        // Carried, every one of these turns pays for the picture again. Past the window it is
+        // still named — the model knows one was sent — but no longer attached.
+        val photo = said("", "old.jpg")
+        val rows = mutableListOf<MessageEntity>(photo)
+        repeat(Prompt.PICTURE_ROUNDS) { i ->
+            rows += said("第${i + 1}句")
+            rows += reply("嗯")
+        }
+        val out = Prompt.messages(AppSettings(), ta, rows, now, images = true)
+        assertTrue(out.all { it.images.isEmpty() })
+        assertTrue(out.first { it.role == "user" }.content.contains("早先发的 1 张图"))
+    }
+
+    @Test
+    fun aPictureInsideTheRoundWindowStillGoesOut() {
+        val photo = said("", "new.jpg")
+        val rows = mutableListOf<MessageEntity>(photo)
+        repeat(Prompt.PICTURE_ROUNDS - 1) { i ->
+            rows += said("第${i + 1}句")
+            rows += reply("嗯")
+        }
+        val out = Prompt.messages(AppSettings(), ta, rows, now, images = true)
+        assertEquals(listOf("new.jpg"), out.last { it.role == "user" }.images)
+    }
+
+    /** How long a picture keeps going is the person's call now, not a constant in the code. */
+    @Test
+    fun howLongAPictureGoesIsSetByThePerson() {
+        val photo = said("", "a.jpg")
+        val rows = mutableListOf<MessageEntity>(photo)
+        repeat(3) { i ->
+            rows += said("第${i + 1}句")
+            rows += reply("嗯")
+        }
+        // Four rounds of the person's — the picture's own and three since — still reaches it.
+        val four = Prompt.messages(AppSettings(pictureRounds = 4), ta, rows, now, images = true)
+        assertEquals(listOf("a.jpg"), four.last { it.role == "user" }.images)
+        // One round less does not: it is named, and no longer attached.
+        val three = Prompt.messages(AppSettings(pictureRounds = 3), ta, rows, now, images = true)
+        assertTrue(three.all { it.images.isEmpty() })
+        // Zero is off altogether, still said in words so the TA does not wonder what was sent.
+        val off = Prompt.messages(AppSettings(pictureRounds = 0), ta, listOf(photo, reply("嗯")), now, images = true)
+        assertTrue(off.all { it.images.isEmpty() })
+        assertTrue(off.first { it.role == "user" }.content.contains("早先发的 1 张图"))
     }
 
     @Test

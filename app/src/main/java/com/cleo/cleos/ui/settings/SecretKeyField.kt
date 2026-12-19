@@ -52,5 +52,6 @@ internal fun SecretKeyField(value:String,onValueChange:(String)->Unit,hasSavedKe
             info.warning?.let {append(" · ").append(it)}
         })},
         singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password,autoCorrectEnabled=false),
+        shape=SettingsFieldShape,
         modifier=modifier.fillMaxWidth())
 }

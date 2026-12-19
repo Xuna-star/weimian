@@ -203,6 +203,13 @@ data class LoreEntity(
     /** A JSON array of strings (LoreKeys): the words that bring this entry up. */
     val keys: String = "[]",
     val content: String,
+    /**
+     * How this entry reaches the TA. [MODE_KEYWORD] (the default, and what every old entry is):
+     * only its title and keywords sit in the prompt, the text comes when the TA looks it up.
+     * [MODE_ALWAYS]: its text is put in the prompt every turn — for the few facts that must
+     * never be missed, so keep these short.
+     */
+    val mode: String = MODE_KEYWORD,
     /** Off: kept and readable on the page, but never given to the TA. */
     val enabled: Boolean = true,
     /** Where it sat among its book's entries (the file's insertion order). */
@@ -214,6 +221,11 @@ data class LoreEntity(
 ) {
     companion object {
         const val SOURCE_ME = "me"
+
+        /** The entry is looked up by its keywords; only its name is in the prompt. */
+        const val MODE_KEYWORD = "keyword"
+        /** The entry's text rides along in every prompt. */
+        const val MODE_ALWAYS = "always"
     }
 }
 
@@ -297,6 +309,12 @@ data class ConversationEntity(
     val followUpMessageId: Long? = null,
     val followUpAt: Long? = null,
     val importSource: String? = null,
+    /**
+     * The Serein window this conversation is, sent as `X-Serein-Window-ID` on every chat request
+     * to the gateway. Null until the person asks for a window change: conversations that never
+     * touched `/resume` stay as they were, and nothing about them is sent.
+     */
+    val sereinWindowId: String? = null,
 )
 
 @Serializable
@@ -360,6 +378,11 @@ data class MessageEntity(
     val thought: String? = null,
     /** "user" or "assistant": the message this one answers (MessageQuote as JSON), shown under it. */
     val quote: String? = null,
+    /**
+     * "user": the person's own chain of thought (UserThought as JSON), written before sending and
+     * read by the TA with this turn. Unlike [thought], no model produced it.
+     */
+    @ColumnInfo(defaultValue = "NULL") val userThought: String? = null,
     /** "assistant": said on the TA's own when something it noted came due, not in answer to anything. */
     @ColumnInfo(defaultValue = "0")
     val proactive: Boolean = false,
@@ -489,3 +512,30 @@ data class WakeActivityEntity(
         const val NIGHT = "night"
     }
 }
+
+/**
+ * A light, factual interaction by the person with one of the TA's messages (ai/Interactions.kt):
+ * a bubble came into view, a voice transcript was opened, a voice started or finished playing,
+ * or the draft was cleared. Kept apart from the message body, deduplicated by [dedupeKey], and
+ * never sent as if the person had written it.
+ */
+@Entity(
+    tableName = "interactions",
+    indices = [Index(value = ["dedupeKey"], unique = true), Index("conversationId")],
+    foreignKeys = [
+        ForeignKey(entity = ConversationEntity::class, parentColumns = ["id"], childColumns = ["conversationId"], onDelete = ForeignKey.CASCADE),
+    ],
+)
+data class InteractionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val conversationId: Long,
+    val actor: String = "user",
+    val kind: String,
+    val messageId: Long? = null,
+    /** Only for voice_started / voice_ended: one playback, start and end paired. */
+    val playId: String? = null,
+    /** Small state value, e.g. "manual" for draft_cleared; never message text. */
+    val value: String? = null,
+    val dedupeKey: String,
+    val createdAt: Long,
+)

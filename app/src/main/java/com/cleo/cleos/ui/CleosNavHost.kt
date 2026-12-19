@@ -33,8 +33,6 @@ import com.cleo.cleos.ui.diary.ImageViewerScreen
 import com.cleo.cleos.ui.lab.GlassLabScreen
 import com.cleo.cleos.ui.letters.LetterScreen
 import com.cleo.cleos.ui.letters.LettersScreen
-import com.cleo.cleos.ui.memory.MemoryEditScreen
-import com.cleo.cleos.ui.memory.MemoryScreen
 import com.cleo.cleos.ui.settings.LoreEditScreen
 import com.cleo.cleos.ui.settings.LoreScreen
 import com.cleo.cleos.ui.settings.McpEditScreen
@@ -86,21 +84,20 @@ object LettersRoute
 @Serializable
 data class LetterRoute(val id: Long)
 
+/** 待办 on a page of its own: the home card is a way in, the work is done here. */
 @Serializable
-object MemoryRoute
+object TodoRoute
 
-@Serializable
-object MemoryChangesRoute
-
+/** 收藏: two shelves behind one entry — messages kept from chats, and the sound of calls. */
 @Serializable
 object FavoritesRoute
 
 @Serializable
 data class FavoriteRoute(val id: Long)
 
-/** id 0 means a new memory, written by the person, for the current TA. */
+/** The text of one call, read as a conversation: opened from a recording in 收藏. */
 @Serializable
-data class MemoryEditRoute(val id: Long)
+data class CallTextRoute(val recordingId: Long)
 
 /** An MCP service to edit; an empty id adds one. */
 @Serializable
@@ -137,6 +134,10 @@ fun CleosNavHost() {
     val groupCall by c.groupCalls.state.collectAsStateWithLifecycle()
     val minimizedSession by c.minimizedGroupCall.collectAsStateWithLifecycle()
     val groupMinimized = groupCall != null && minimizedSession == groupCall?.session
+    val minimizedCall by c.minimizedCall.collectAsStateWithLifecycle()
+    // A call made small keeps its audio and shows as a bubble over other apps (CallBubbleService);
+    // its page is closed, so it must not be navigated back to until the person asks.
+    val callMinimized = call != null && minimizedCall == call?.session
     val opening by c.opening.collectAsStateWithLifecycle()
     LaunchedEffect(opening) {
         when (val o = opening) {
@@ -164,7 +165,7 @@ fun CleosNavHost() {
     }
     // A user hang-up leaves immediately; the application-owned job still finishes saving and
     // releasing audio. Unexpected endings keep their existing short error/status display.
-    val calling = if (groupCall != null) !groupMinimized && groupCall?.hangUpRequested != true else call != null
+    val calling = if (groupCall != null) !groupMinimized && groupCall?.hangUpRequested != true else call != null && !callMinimized
     val entry by nav.currentBackStackEntryAsState()
     LaunchedEffect(calling, entry) {
         val here = entry ?: return@LaunchedEffect
@@ -209,25 +210,34 @@ fun CleosNavHost() {
                 onOpenDiaryEntry = { id, secret, day -> nav.go(DiaryRoute(id, secret, day)) },
                 onOpenImage = { nav.go(ImageRoute(it)) },
                 onOpenLetters = { nav.go(LettersRoute) },
-                onOpenMemory = { nav.go(MemoryRoute) },
                 onOpenFavorites = { nav.go(FavoritesRoute) },
+                onOpenTodos = { nav.go(TodoRoute) },
             )
             }
         }
         composable<FeedRoute> { com.cleo.cleos.ui.feed.FeedScreen(onBack = nav::back, onOpenImage = { nav.go(ImageRoute(it)) }) }
+        composable<TodoRoute> { com.cleo.cleos.ui.todo.TodoPage(onBack = nav::back) }
         composable<LettersRoute> { LettersScreen(onBack = nav::back, onOpen = { nav.go(LetterRoute(it)) }) }
         composable<LetterRoute> { entry -> LetterScreen(entry.toRoute<LetterRoute>().id, onBack = nav::back) }
         composable<FavoritesRoute> {
-            com.cleo.cleos.ui.favorites.FavoritesScreen(onBack = nav::back, onOpen = { nav.go(FavoriteRoute(it)) })
+            com.cleo.cleos.ui.favorites.FavoritesScreen(
+                onBack = nav::back,
+                onOpen = { nav.go(FavoriteRoute(it)) },
+                onBackToChat = { nav.popBackStack(MainRoute, inclusive = false) },
+                onOpenCallText = { nav.go(CallTextRoute(it)) },
+            )
+        }
+        composable<CallTextRoute> { entry ->
+            com.cleo.cleos.ui.favorites.CallTranscriptScreen(
+                recordingId = entry.toRoute<CallTextRoute>().recordingId,
+                onBack = nav::back,
+                onChat = { nav.popBackStack(MainRoute, inclusive = false) },
+            )
         }
         composable<FavoriteRoute> { entry ->
             com.cleo.cleos.ui.favorites.FavoriteScreen(entry.toRoute<FavoriteRoute>().id, onBack = nav::back,
                 onFound = { nav.popBackStack(MainRoute, inclusive = false) }, onImage = { nav.go(ImageRoute(it)) })
         }
-        composable<MemoryRoute> { MemoryScreen(onBack = nav::back, onOpen = { nav.go(MemoryEditRoute(it)) }, onSearch = { nav.go(SearchRoute) }, onChanges = { nav.go(MemoryChangesRoute) }) }
-        composable<MemoryChangesRoute> { com.cleo.cleos.ui.memory.MemoryChangesScreen(nav::back) { nav.go(MemoryEditRoute(it)) } }
-        composable<MemoryEditRoute> { entry -> MemoryEditScreen(entry.toRoute<MemoryEditRoute>().id, onBack = nav::back,
-            onFound = { nav.popBackStack(MainRoute, inclusive = false) }) }
         composable<SettingsRoute> { entry ->
             SettingsScreen(
                 start = SettingsPage.of(entry.toRoute<SettingsRoute>().page),
@@ -260,7 +270,7 @@ fun CleosNavHost() {
             )
         }
         composable<ImageRoute> { entry -> ImageViewerScreen(entry.toRoute<ImageRoute>().file, onBack = nav::back) }
-        composable<CallRoute> { CallScreen(onMinimizeGroup = c::minimizeGroupCall) }
+        composable<CallRoute> { CallScreen(onMinimizeGroup = c::minimizeGroupCall, onMinimize = nav::back) }
     }
     if (showOngoing) GroupCallOngoing(requireNotNull(groupCall), c::showCall)
     com.cleo.cleos.ui.call.IncomingCallPrompt()

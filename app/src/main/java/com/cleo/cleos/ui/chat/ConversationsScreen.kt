@@ -25,13 +25,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.AlertDialog
+import com.cleo.cleos.ui.common.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +68,8 @@ fun ConversationsScreen(onBack: () -> Unit, onSearch: () -> Unit, onGroup: (Long
     }.collectAsStateWithLifecycle(emptyList())
     val current by remember { c.settings.currentConversation }.collectAsStateWithLifecycle(null)
     var confirm by remember { mutableStateOf<ConversationEntity?>(null) }
+    var renaming by remember { mutableStateOf<ConversationEntity?>(null) }
+    var menu by remember { mutableStateOf<ConversationEntity?>(null) }
     val groups by remember { c.db.groups().observeGroups() }.collectAsStateWithLifecycle(emptyList())
     val currentGroup by c.settings.currentGroup.collectAsStateWithLifecycle(null)
     val tas by c.companions.all.collectAsStateWithLifecycle(emptyList())
@@ -141,7 +145,7 @@ fun ConversationsScreen(onBack: () -> Unit, onSearch: () -> Unit, onGroup: (Long
                                 c.appScope.launch { c.settings.setCurrentConversation(conv.id) }
                                 onBack()
                             },
-                            onLongClick = { confirm = conv },
+                            onLongClick = { menu = conv },
                         ),
                     shape = GlassShape.Rounded(22.dp),
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
@@ -178,11 +182,31 @@ fun ConversationsScreen(onBack: () -> Unit, onSearch: () -> Unit, onGroup: (Long
         }
     } }
 
+    menu?.let { conv ->
+        AlertDialog(
+            onDismissRequest = { menu = null },
+            title = { Text(conv.title) },
+            text = { Text("给这段对话改个名字，或者删掉它。") },
+            confirmButton = {
+                TextButton(onClick = { menu = null; renaming = conv }) { Text("重命名", color = LocalGlassPalette.current.accentContent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { menu = null; confirm = conv }) { Text("删除", color = LocalGlassPalette.current.error) }
+            },
+        )
+    }
+
+    renaming?.let { conv ->
+        RenameConversationDialog(conv.title, { renaming = null }) { title ->
+            c.appScope.launch { c.db.conversations().rename(conv.id, title) }
+            renaming = null
+        }
+    }
+
     confirm?.let { conv ->
         AlertDialog(
             onDismissRequest = { confirm = null },
-            title = { Text("删除这段对话？") },
-            text = { Text("「${conv.title}」里的消息会一起删掉，删了找不回来。") },
+            title = { Text("删除这条？") },
             confirmButton = {
                 TextButton(onClick = {
                     confirm = null
@@ -192,4 +216,27 @@ fun ConversationsScreen(onBack: () -> Unit, onSearch: () -> Unit, onGroup: (Long
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } },
         )
     }
+}
+
+/** A conversation's name, 1–40 characters like a group's. Blank is refused rather than stored. */
+@Composable
+private fun RenameConversationDialog(current: String, onCancel: () -> Unit, onRename: (String) -> Unit) {
+    val palette = LocalGlassPalette.current
+    var name by rememberSaveable { mutableStateOf(current) }
+    val trimmed = name.trim()
+    val ok = trimmed.isNotEmpty() && trimmed.length <= 40
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("重命名对话") },
+        text = {
+            Column {
+                OutlinedTextField(name, { name = it.take(40) }, label = { Text("对话名称") }, singleLine = true,
+                    isError = name.isNotEmpty() && !ok, modifier = Modifier.fillMaxWidth())
+                Text(if (trimmed.isEmpty()) "名字不能为空" else "${trimmed.length}/40",
+                    color = if (name.isNotEmpty() && !ok) palette.error else palette.contentSecondary, fontSize = 12.sp)
+            }
+        },
+        confirmButton = { TextButton({ onRename(trimmed) }, enabled = ok) { Text("改好了", color = palette.accentContent) } },
+        dismissButton = { TextButton(onCancel) { Text("取消", color = palette.content) } },
+    )
 }

@@ -24,3 +24,8 @@ replay_pid*.log
 # Generated Python tooling cache.
 __pycache__/
 *.py[cod]
+
+# Local build logs and backups
+/*.log
+/*.png
+*.bak

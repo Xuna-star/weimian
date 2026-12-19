@@ -51,10 +51,14 @@ class SpeechTest {
         assertTrue(Speech.ready(AppSettings(speechEngine = "api", speechBaseUrl = "https://relay.example.com/v1", speechModel = "tts-1")))
         assertFalse(Speech.ready(AppSettings(speechEngine = "elevenlabs")))
         assertTrue(Speech.ready(AppSettings(speechEngine = "elevenlabs", elevenVoice = "abc")))
+        assertFalse(Speech.ready(AppSettings(speechEngine = "breeze")))
+        assertTrue(Speech.ready(AppSettings(speechEngine = "breeze", breezeVoice = "voc_123")))
         // A voice not picked is the service's first; one picked is that one.
         assertEquals("female-shaonv", Speech.voice(AppSettings(), VoiceService.MiniMax))
         assertEquals("female-yujie", Speech.voice(AppSettings(speechVoices = mapOf("minimax" to "female-yujie")), VoiceService.MiniMax))
         assertEquals("FunAudioLLM/CosyVoice2-0.5B:anna", Speech.voice(AppSettings(), VoiceService.SiliconFlow))
+        assertEquals("voc_123", Speech.voice(AppSettings(breezeVoice = "voc_123"), VoiceService.Breeze))
+        assertEquals(Speech.BREEZE_BASE, Speech.keyAddress(AppSettings(), VoiceService.Breeze))
         // MiniMax's keys go by site: the mainland's and the international one's are different keys.
         assertEquals(Speech.MINIMAX_CN, Speech.keyAddress(AppSettings(), VoiceService.MiniMax))
         assertEquals(Speech.MINIMAX_GLOBAL, Speech.keyAddress(AppSettings(minimaxGlobal = true), VoiceService.MiniMax))
@@ -78,6 +82,11 @@ class SpeechTest {
         assertEquals("mp3", mm["audio_setting"]!!.jsonObject["format"]!!.jsonPrimitive.content)
         assertEquals("hex", mm["output_format"]!!.jsonPrimitive.content)
         assertEquals(Speech.ELEVENLABS_MODEL, obj(Speech.elevenLabsBody("", "晚安"))["model_id"]!!.jsonPrimitive.content)
+        // Breeze uses its own model id, the same envelope as ElevenLabs but without voice settings.
+        val breeze = obj(Speech.breezeBody("", "晚安"))
+        assertEquals(Speech.BREEZE_MODEL, breeze["model_id"]!!.jsonPrimitive.content)
+        assertEquals("晚安", breeze["text"]!!.jsonPrimitive.content)
+        assertFalse("voice_settings" in breeze)
         // Zhipu's GLM-TTS has no mp3: wav there, mp3 everywhere else.
         assertEquals("wav", Speech.speechFormat("https://open.bigmodel.cn/api/paas/v4", "glm-tts"))
         assertEquals("wav", Speech.speechFormat("https://relay.example.com/v1", "GLM-TTS"))
@@ -122,6 +131,10 @@ class SpeechTest {
         assertEquals(
             listOf(VoiceOption("21m00Tcm4TlvDq8ikWAM", "Rachel")),
             Speech.elevenLabsVoiceList("""{"voices":[{"voice_id":"21m00Tcm4TlvDq8ikWAM","name":"Rachel","category":"premade"}]}"""),
+        )
+        assertEquals(
+            listOf(VoiceOption("voc_xeh3w54cqvnp", "晨曦讲解员")),
+            Speech.breezeVoiceList("""{"voices":[{"voice_id":"voc_xeh3w54cqvnp","name":"晨曦讲解员","origin":"designed"}],"has_more":false}"""),
         )
         assertThrows(SpeechException::class.java) { Speech.miniMaxVoiceList("""{"base_resp":{"status_code":1004,"status_msg":"login fail"}}""") }
     }

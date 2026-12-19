@@ -21,7 +21,7 @@ class McpImageHistoryTest {
     )
     private val ta = CompanionEntity(id = 1, name = "沐", apiBaseUrl = "", apiModel = "", createdAt = 0)
 
-    @Test fun imageOwnershipDoesntInterruptTheApiToolChainOrSendBase64() {
+    @Test fun theTasOwnPictureRidesOnTheLastTurnWithoutBreakingTheToolChain() {
         val tool = McpTool("abcd", "图片服务", "picture", call.name, "图片", "找图片", JsonObject(emptyMap()), true)
         val messages = Prompt.messages(AppSettings(), ta, history, ZonedDateTime.now(), outside = listOf(tool), images = true)
         val index = messages.indexOfFirst { it.toolCalls.isNotEmpty() }
@@ -30,7 +30,12 @@ class McpImageHistoryTest {
         assertEquals("tool", messages[index + 1].role)
         assertEquals("photo", messages[index + 1].toolCallId)
         assertTrue(messages[index + 1].content.contains("已在聊天中显示 1 张"))
-        assertTrue(messages.all { it.images.isEmpty() })
+        // A picture the TA sent is what its next answer is about, so it goes along — on the last
+        // turn, where every endpoint reads it, and never on the tool result itself.
+        assertTrue(messages.filter { it.role == "tool" }.all { it.images.isEmpty() })
+        assertEquals(listOf("saved.png"), messages.last().images)
+        assertTrue(messages.last().content, messages.last().content.contains("#3-1"))
+        assertTrue(messages.last().content, messages.last().content.contains("你自己之前发出去的"))
     }
 
     @Test fun withoutToolsTheShownImageFactSurvivesButItsContentsArentInvented() {

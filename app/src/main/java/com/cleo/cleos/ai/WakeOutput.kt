@@ -25,6 +25,14 @@ internal object WakeOutput {
     private val negative = Regex("不要|别(?:再)?|禁止|避免|不准|不许|停止|\\b(?:don't|never|stop|avoid)\\b", RegexOption.IGNORE_CASE)
     private val fence = Regex("^```[A-Za-z]*\\s*\\n([\\s\\S]*?)\\n?```$")
     private val chineseSilence = setOf("保持安静")
+    /**
+     * A model narrating its decision to stay silent (common without a reasoning channel) must
+     * not leak as a message. Ordinary advice like "车上保持安静，到了叫我。" stays intact; only
+     * explicit decisions — or a whole parenthesized aside about keeping quiet — are blocked.
+     */
+    private val silenceDecision = Regex("选择安静|决定安静|选择保持安静|这次保持安静|这次不说话|这次不说了|本次不说话|不发送消息")
+    private val narratedSilence = Regex("(?:就不打扰了|还是不打扰|还是算了|想了想)[^。！？\\n]{0,30}保持安静|保持安静[^。！？\\n]{0,20}(?:这次不说|不发了|不打扰)")
+    private val parenthesizedSilence = Regex("^[（(【\\[「][^）)】\\]」]*保持安静[^）)】\\]」]*[）)】\\]」]$")
 
     private fun chineseControl(text: String, proactive: Boolean): Boolean {
         val candidate = unfenced(canonical(text).trim())
@@ -101,6 +109,9 @@ internal object WakeOutput {
         val text = ReplyMarkers.clean(raw).trim()
         if (text.isEmpty()) return Decision(null, "本次没有发送内容")
         val candidate = unfenced(canonical(text))
+        if (silenceDecision.containsMatchIn(candidate) || narratedSilence.containsMatchIn(candidate) ||
+            parenthesizedSilence.matches(candidate.trim()))
+            return Decision(null, "本次选择保持安静")
         if (controlOnly(text) || chineseControl(text, proactive = true) ||
             candidate.lineSequence().any { controlLine(it) || chineseControl(it, proactive = true) }) return Decision(null, "本次选择保持安静")
         val normalized = normalized(text)

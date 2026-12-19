@@ -35,7 +35,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material3.AlertDialog
+import com.cleo.cleos.ui.common.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -207,8 +207,7 @@ fun DiaryEditorScreen(id: Long, startSecret: Boolean = false, initialDay: Long? 
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("删除这篇日记？") },
-            text = { Text("里面的文字和图片会一起删掉，删了找不回来。") },
+            title = { Text("删除这条？") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false

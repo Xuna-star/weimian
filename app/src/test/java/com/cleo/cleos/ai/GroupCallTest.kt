@@ -61,7 +61,7 @@ class GroupCallTest {
         assertTrue(request.first().content.contains("你是同名（成员 22）"))
         assertTrue(request.first().content.contains("本次在场的 TA 编号只有 11, 22"))
         assertTrue(request.first().content.contains("本次没有任何工具"))
-        assertTrue(request.first().content.contains("只以自己的身份回复"))
+        assertTrue(request.first().content.contains("只回复你自己这一份"))
         assertFalse(request.any { it.content.contains("另一个群的私密内容") })
         assertTrue(request.all { it.images.isEmpty() })
         assertTrue(request.any { it.role=="user" && it.content.contains("成员 11") && it.content.contains("我先说") })

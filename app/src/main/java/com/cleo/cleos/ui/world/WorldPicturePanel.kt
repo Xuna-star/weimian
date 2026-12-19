@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.cleo.cleos.ui.common.GlassDialog
 import com.cleo.cleos.data.WorldPictureSource
 import com.cleo.cleos.data.db.*
 import com.cleo.cleos.glass.LocalGlassPalette
@@ -65,11 +66,21 @@ internal fun WorldPicturePanel(ta: CompanionEntity, article: WorldArticleEntity)
     }
     state?.message?.takeIf { it.isNotBlank() && (pic == null || state.busy) }?.let { Text(it, color = p.contentSecondary, fontSize = 12.sp, lineHeight = 20.sp) }
     error?.let { Text(it, color = p.error, fontSize = 13.sp) }
-    confirm?.let { expected -> AlertDialog(onDismissRequest = { confirm = null }, title = { Text("移除这张配图？") },
-        text = { Text("配图和由它产生的看图记录会一起移除；原有摘要、摘要阅读位置和文字阅读笔记保留。") },
-        confirmButton = { TextButton(onClick = { confirm = null; scope.launch {
-            try { c.worldPictures.remove(ta.id, ta.createdAt, expected); error = null }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { error = "配图已变化，请重新打开后操作" }
-        } }) { Text("移除", color = p.error) } }, dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } }) }
+    confirm?.let { expected ->
+        GlassDialog(
+            onDismissRequest = { confirm = null },
+            title = "移除这张配图？",
+            message = "配图和由它产生的看图记录会一起移除；原有摘要、摘要阅读位置和文字阅读笔记保留。",
+            confirmLabel = "移除",
+            danger = true,
+            onConfirm = {
+                confirm = null
+                scope.launch {
+                    try { c.worldPictures.remove(ta.id, ta.createdAt, expected); error = null }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { error = "配图已变化，请重新打开后操作" }
+                }
+            },
+        )
+    }
 }

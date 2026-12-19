@@ -102,6 +102,9 @@ class FocusAlerts(private val context: Context) {
 
 class FocusReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // The phone just started: the app is not in front, and this is the other moment the
+        // system lets a foreground service up. Reconcile below needs the process anyway.
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED) com.cleo.cleos.KeepAliveService.start(context)
         val pending = goAsync()
         val c = (context.applicationContext as CleosApp).container
         c.appScope.launch {

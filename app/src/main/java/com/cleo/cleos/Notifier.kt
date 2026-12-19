@@ -7,6 +7,11 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
@@ -28,6 +33,62 @@ import com.cleo.cleos.data.db.MessageEntity
  * Whether it rings or stays silent is then up to the phone's own settings, as with any chat.
  */
 class Notifier(private val context: Context, private val images: ImageStore) {
+    /** Mirrors AppSettings.islandEnabled; set from CleosApp. Promotes ongoing notifications to the island. */
+    @Volatile var islandEnabled: Boolean = true
+
+    /**
+     * Whether the long-lived "正在回复" notification is promoted too. Mirrors
+     * AppSettings.replyIslandEnabled; off by default so the shade keeps ordinary glass cards.
+     */
+    @Volatile var replyIslandEnabled: Boolean = false
+
+    /**
+     * The reply that just finished, kept briefly so ReplyKeeper can turn the "正在回你" island into
+     * a "N 条新消息" done state before it goes away. Written from the app's replied callback.
+     */
+    private data class Finished(val name: String, val avatar: String?, val emoji: String?, val conversationId: Long, val count: Int, val at: Long)
+    @Volatile private var finished: Finished? = null
+
+    /** Called when a reply is delivered. [count] is how many messages it produced. */
+    fun noteFinished(ta: CompanionEntity, conversationId: Long, count: Int) {
+        if (count > 0) finished = Finished(ta.name.trim().ifEmpty { "TA" }, ta.avatar, ta.avatarEmoji, conversationId, count, System.currentTimeMillis())
+    }
+
+    /**
+     * Turns the running "正在回你" chip into a short-lived "N 条新消息" state. Uses its own id so it
+     * does not collide with the foreground service notification ReplyKeeper removes on stop.
+     * Returns true when a fresh finished reply was shown.
+     */
+    fun showFinished(): Boolean {
+        val f = finished ?: return false
+        if (System.currentTimeMillis() - f.at > 60_000L) { finished = null; return false }
+        finished = null
+        if (!allowed()) return false
+        val person = Person.Builder().setName(f.name).setImportant(true).apply {
+            avatarBitmap(f.avatar)?.let { setIcon(IconCompat.createWithBitmap(it)) }
+                ?: f.emoji?.takeIf { it.isNotBlank() }?.let { setIcon(IconCompat.createWithBitmap(emojiBitmap(it))) }
+        }.build()
+        val image = avatarBitmap(f.avatar) ?: f.emoji?.takeIf { it.isNotBlank() }?.let { emojiBitmap(it) }
+        val notification = NotificationCompat.Builder(context, CHANNEL_WORKING)
+            .setSmallIcon(R.drawable.ic_person)
+            .setContentTitle("${f.name}回好了")
+            .setContentText("${f.count} 条新消息 · 点开看看")
+            .setLargeIcon(image)
+            .addPerson(person)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setAutoCancel(true)
+            .setTimeoutAfter(8_000L)
+            .setContentIntent(open(EXTRA_CONVERSATION, f.conversationId))
+            .promoteToIsland("${f.count} 条新消息")
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(ID_FINISHED, notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
     fun channels() {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         manager.createNotificationChannel(
@@ -48,8 +109,13 @@ class Notifier(private val context: Context, private val images: ImageStore) {
                 setShowBadge(false)
             },
         )
+        // A channel's importance cannot be raised in code once created. The old "calls" channel
+        // was LOW, which keeps CallStyle out of the platform's high-priority call ranking (and the
+        // ROM's call island). A NEW channel id forces a fresh DEFAULT-importance channel for
+        // everyone, including people who already installed an earlier build.
+        manager.deleteNotificationChannel(CHANNEL_CALLS_LEGACY)
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_CALLS, "通话", NotificationManager.IMPORTANCE_LOW).apply {
+            NotificationChannel(CHANNEL_CALLS, "通话", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "和 TA 打电话时一直在，能从这里挂断；挂了就消失"
                 setShowBadge(false)
             },
@@ -60,6 +126,14 @@ class Notifier(private val context: Context, private val images: ImageStore) {
                 android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build())
             enableVibration(true)
         })
+        // Minimum: it is there all day, every day (KeepAliveService), so it must never make a
+        // sound, never show a badge, and sit at the very bottom of the shade.
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_KEEPALIVE, "未央", NotificationManager.IMPORTANCE_MIN).apply {
+                description = "不因你走开，而错过一封信、一通来电，或一句回音"
+                setShowBadge(false)
+            },
+        )
     }
 
     fun incomingAllowed(): Boolean = allowed() &&
@@ -119,45 +193,169 @@ class Notifier(private val context: Context, private val images: ImageStore) {
     /**
      * What CallService shows while a call is on: who it is with, how long it has gone on once the
      * TA picked up ([since]; null while it rings), and a button that hangs up.
+     *
+     * Uses the standard Android ongoing-call style ([NotificationCompat.CallStyle.forOngoingCall]).
+     * That is what lets a ROM which maps the platform "call" scenario onto its island (Xiaomi
+     * 超级岛 on HyperOS 4) show this call up top without a per-app integration. [avatar] is a file
+     * name inside [images]; [avatarEmoji] is the fallback when the TA has no picture. ROMs that
+     * reject a standalone CallStyle fall back to the plain ongoing call below.
      */
-    fun calling(name: String, since: Long?, hangUp: PendingIntent): android.app.Notification =
-        NotificationCompat.Builder(context, CHANNEL_CALLS)
-            .setSmallIcon(R.drawable.ic_notify)
-            .setContentTitle(if (since == null) "正在呼叫$name…" else "和${name}通话中")
-            .setContentText("点这里回到电话")
+    fun calling(name: String, since: Long?, hangUp: PendingIntent, avatar: String? = null, avatarEmoji: String? = null): android.app.Notification {
+        val person = Person.Builder()
+            .setName(name)
+            .setKey("ta-call-$name")
+            .setImportant(true)
+            .apply {
+                avatarBitmap(avatar)?.let { setIcon(IconCompat.createWithBitmap(it)) }
+                    ?: avatarEmoji?.takeIf { it.isNotBlank() }?.let { setIcon(IconCompat.createWithBitmap(emojiBitmap(it))) }
+            }
+            .build()
+        val open = PendingIntent.getActivity(
+            context,
+            1,
+            Intent(context, MainActivity::class.java)
+                .putExtra(EXTRA_CALL, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        // The TA's picture becomes the notification's large icon so the expanded island shows the
+        // face; the small icon is a head silhouette (Android forces small icons to one colour, so a
+        // real photo cannot go in the collapsed chip).
+        val avatar = avatarBitmap(avatar) ?: avatarEmoji?.takeIf { it.isNotBlank() }?.let { emojiBitmap(it) }
+        fun base() = NotificationCompat.Builder(context, CHANNEL_CALLS)
+            .setSmallIcon(R.drawable.ic_person)
+            // The TA's name is the whole title; the island's own timer already shows the duration,
+            // so the old "点这里回到电话" subtitle is dropped to keep the card clean.
+            .setContentTitle(name)
+            .setContentText(if (since == null) "正在呼叫…" else "")
             .setOngoing(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .apply {
+                avatar?.let { setLargeIcon(it) }
                 if (since != null) {
                     setWhen(since)
                     setShowWhen(true)
                     setUsesChronometer(true)
                 }
             }
-            .setContentIntent(
-                PendingIntent.getActivity(
-                    context,
-                    1,
-                    Intent(context, MainActivity::class.java)
-                        .putExtra(EXTRA_CALL, true)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                ),
-            )
-            .addAction(0, "挂断", hangUp)
-            .build()
+            .setContentIntent(open)
+        val islandText = if (since == null) "呼叫中" else "通话中"
+        return try {
+            // The standard ongoing-call style renders exactly the familiar layout: the TA's round
+            // avatar on the left, the name/duration in the middle, and ONE round hang-up button on
+            // the right. Adding a second explicit 挂断 action duplicates that button into two side-
+            // by-side pills, so we let CallStyle own the single hang-up key.
+            base()
+                .addPerson(person)
+                .setStyle(NotificationCompat.CallStyle.forOngoingCall(person, hangUp))
+                .promoteToIsland(islandText)
+                .build()
+        } catch (_: IllegalArgumentException) {
+            // Some ROMs reject standalone CallStyle. Keep a clear ongoing call + one hang-up.
+            base().addAction(R.drawable.ic_call_end, "挂断", hangUp).promoteToIsland(islandText).build()
+        }
+    }
+
+    /** A TA with no picture still gets a circular avatar with its emoji, for CallStyle. */
+    private fun emojiBitmap(emoji: String): Bitmap {
+        val size = AVATAR_PX
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#E8E2F5")
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint)
+        paint.apply {
+            color = Color.parseColor("#4A3B6B")
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            textSize = size * 0.5f
+        }
+        val text = emoji.take(2)
+        val fm = paint.fontMetrics
+        canvas.drawText(text, size / 2f, size / 2f - (fm.ascent + fm.descent) / 2f, paint)
+        return bmp
+    }
+
+    /** The TA's picture for the ongoing-call notification, from a file name inside [images]. */
+    private fun avatarBitmap(name: String?): Bitmap? {
+        val file = name?.let(images::file)?.takeIf { it.exists() } ?: return null
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, bounds)
+            var sample = 1
+            while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= AVATAR_PX) sample *= 2
+            val full = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+            val side = minOf(full.width, full.height)
+            val square = Bitmap.createBitmap(full, (full.width - side) / 2, (full.height - side) / 2, side, side)
+            Bitmap.createScaledBitmap(square, AVATAR_PX, AVATAR_PX, true)
+        }.getOrNull()
+    }
+
+    /**
+     * Android 16 (API 36) Live Updates: asks the system to promote this ongoing notification to a
+     * "chip"/island. What it actually looks like is decided by the system/OEM (on HyperOS 4 this is
+     * the 超级岛), so we only request the promotion and supply the short text shown on the island.
+     * No OEM SDK, no developer verification. The user can turn this off in settings; the toggle is
+     * mirrored into [islandEnabled] from CleosApp.
+     */
+    private fun NotificationCompat.Builder.promoteToIsland(shortText: String, allowed: Boolean = true): NotificationCompat.Builder {
+        if (!allowed || !islandEnabled || Build.VERSION.SDK_INT < 36) return this
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return this
+        if (!manager.canPostPromotedNotifications()) return this
+        return runCatching {
+            setShortCriticalText(shortText)
+            setRequestPromotedOngoing(true)
+        }.getOrElse { this }
+    }
 
     /** False when notifications are off for the app, or (Android 13 on) not allowed yet. */
     fun allowed(): Boolean = NotificationManagerCompat.from(context).areNotificationsEnabled()
 
-    /** What ReplyKeeper shows while it keeps the app running. */
+    /**
+     * What ReplyKeeper shows while it keeps the app running. Several TAs may be replying at once,
+     * so this is deliberately generic; the small icon is a person silhouette (Android forces small
+     * icons to one colour, so a real photo cannot go there) and the content intent returns home.
+     *
+     * Deliberately NOT promoted unless [replyIslandEnabled]: a promoted notification is drawn by the
+     * ROM as an activity card — on HyperOS a solid dark slab — and this one lives for as long as the
+     * reply takes, so it sat in the shade as a black card among glass ones. Left unpromoted it is an
+     * ordinary notification; the short "N 条新消息" flash still goes up to the island.
+     */
     fun working(): android.app.Notification = NotificationCompat.Builder(context, CHANNEL_WORKING)
-        .setSmallIcon(R.drawable.ic_notify)
+        .setSmallIcon(R.drawable.ic_person)
         .setContentTitle("正在回你…")
         .setContentText("写完就走，写好的会发给你")
         .setOngoing(true)
         .setSilent(true)
+        .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+        .setContentIntent(
+            PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE,
+            ),
+        )
+        .promoteToIsland("正在回复", allowed = replyIslandEnabled)
+        .build()
+
+    /**
+     * What KeepAliveService shows, and the whole reason it exists: a quiet line in the shade,
+     * all day, that lifts the process's priority so the phone lets it live while the person is
+     * elsewhere. The text says what it is for, since a permanent notification the person cannot
+     * account for is one they turn off.
+     */
+    fun keepAlive(): android.app.Notification = NotificationCompat.Builder(context, CHANNEL_KEEPALIVE)
+        .setSmallIcon(R.drawable.ic_person)
+        .setContentTitle("未央")
+        .setContentText("夜雨敲窗纸，残灯未肯眠。")
+        .setOngoing(true)
+        .setSilent(true)
+        .setCategory(NotificationCompat.CATEGORY_SERVICE)
+        .setPriority(NotificationCompat.PRIORITY_MIN)
         .setContentIntent(
             PendingIntent.getActivity(
                 context,
@@ -185,10 +383,11 @@ class Notifier(private val context: Context, private val images: ImageStore) {
         fun preview(m: MessageEntity) = if (m.letterId != null) "给你写了一封信，点开拆信。" else if (m.audio != null) "[语音] ${m.content}" else StickerText.plain(m.content)
         for (m in sent) style.addMessage(preview(m), m.createdAt, them)
         val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
-            .setSmallIcon(R.drawable.ic_notify)
+            .setSmallIcon(R.drawable.ic_person)
             .setContentTitle(name)
             .setContentText(preview(sent.last()))
             .setStyle(style)
+            .setLargeIcon(avatar(ta))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
@@ -251,8 +450,10 @@ class Notifier(private val context: Context, private val images: ImageStore) {
         const val CHANNEL_MESSAGES = "ta_messages"
         const val CHANNEL_LETTERS = "letters"
         const val CHANNEL_WORKING = "replying"
-        const val CHANNEL_CALLS = "calls"
+        const val CHANNEL_CALLS = "calls_v2"
+        const val CHANNEL_CALLS_LEGACY = "calls"
         const val CHANNEL_INCOMING = "incoming_calls"
+        const val CHANNEL_KEEPALIVE = "keepalive"
         const val EXTRA_INCOMING = "incoming_invitation"
         const val EXTRA_ANSWER = "answer_incoming"
         const val EXTRA_CALL = "open_call"
@@ -260,6 +461,7 @@ class Notifier(private val context: Context, private val images: ImageStore) {
         const val EXTRA_LETTER = "letter"
         private const val TAG_CONVERSATION = "conversation"
         private const val TAG_LETTER = "letter"
+        private const val ID_FINISHED = 9
         private const val AVATAR_PX = 128
     }
 }

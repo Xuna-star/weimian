@@ -9,9 +9,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.SpanStyle
@@ -59,6 +61,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import androidx.compose.ui.text.style.TextOverflow
+import com.cleo.cleos.ui.common.popupGlassStyle
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
@@ -69,6 +72,10 @@ fun FeedScreen(onBack: () -> Unit, onOpenImage: (String) -> Unit) {
     val companions by c.companions.all.collectAsStateWithLifecycle(emptyList())
     val current by c.companions.current.collectAsStateWithLifecycle(null)
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
+    // The feed's avatars follow the same rounded square the chat uses; other screens stay round.
+    val avatarShape: Shape = if (settings.avatarSquare) RoundedCornerShape(settings.avatarCorner.dp) else CircleShape
+    // 头像框: mine, and the one each TA wears.
+    fun frameOf(id: Long) = if (id == 0L) settings.userAvatarFrame else settings.taAvatarFrames[id.toString()]
     val scope = rememberCoroutineScope()
     val uri = LocalUriHandler.current
     var onlyCurrent by rememberSaveable { mutableStateOf(false) }
@@ -204,7 +211,7 @@ fun FeedScreen(onBack: () -> Unit, onOpenImage: (String) -> Unit) {
                 }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Avatar(settings.userAvatar, avatarLetter(ownName, "我"), 60.dp)
+                        Avatar(settings.userAvatar, avatarLetter(ownName, "我"), 60.dp, shape = avatarShape, frame = settings.userAvatarFrame)
                         Text(ownName, color = palette.content, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 6.dp))
                     }
                     if (settings.feedBio.isNotBlank()) Text(settings.feedBio, color = palette.contentSecondary, fontSize = 13.sp,
@@ -244,7 +251,8 @@ fun FeedScreen(onBack: () -> Unit, onOpenImage: (String) -> Unit) {
                         // The thread: the line runs from the post's avatar down to the first reply's.
                         Column(Modifier.fillMaxHeight().width(36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Avatar(if (post.authorId == 0L) settings.userAvatar else author?.avatar,
-                                if (post.authorId == 0L) avatarLetter(name, "我") else author?.avatarEmoji ?: avatarLetter(name, "TA"), 36.dp)
+                                if (post.authorId == 0L) avatarLetter(name, "我") else author?.avatarEmoji ?: avatarLetter(name, "TA"), 36.dp, shape = avatarShape,
+                                frame = frameOf(post.authorId))
                             if (shown.isNotEmpty()) Box(Modifier.padding(top = 6.dp).width(1.5.dp).weight(1f)
                                 .clip(RoundedCornerShape(1.dp)).background(palette.content.copy(alpha = .16f)))
                         }
@@ -262,7 +270,7 @@ fun FeedScreen(onBack: () -> Unit, onOpenImage: (String) -> Unit) {
                                         containerColor = Color.Transparent, tonalElevation = 0.dp, shadowElevation = 0.dp,
                                         shape = RoundedCornerShape(20.dp)) {
                                         Box(Modifier.padding(12.dp)) {
-                                            GlassSurface(Modifier.fillMaxWidth(), style = palette.card,
+                                            GlassSurface(Modifier.fillMaxWidth(), style = popupGlassStyle(palette),
                                                 shape = GlassShape.Rounded(16.dp), contentPadding = PaddingValues(6.dp)) {
                                                 Column {
                                                     FeedOptionRow(Icons.Rounded.MarkChatRead, "邀请 TA 看看", !busy && companions.isNotEmpty()) {
@@ -325,7 +333,8 @@ fun FeedScreen(onBack: () -> Unit, onOpenImage: (String) -> Unit) {
                         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Box(Modifier.width(36.dp), contentAlignment = Alignment.TopCenter) {
                                 Avatar(if (comment.authorId == 0L) settings.userAvatar else speaker?.avatar,
-                                    if (comment.authorId == 0L) avatarLetter(who, "我") else speaker?.avatarEmoji ?: avatarLetter(who, "TA"), 22.dp)
+                                    if (comment.authorId == 0L) avatarLetter(who, "我") else speaker?.avatarEmoji ?: avatarLetter(who, "TA"), 22.dp, shape = avatarShape,
+                                    frame = frameOf(comment.authorId))
                             }
                             Text(buildAnnotatedString {
                                 withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(who) }
@@ -361,7 +370,7 @@ fun FeedScreen(onBack: () -> Unit, onOpenImage: (String) -> Unit) {
                     inviting = null
                     scope.launch { notices.showSnackbar(notice) }
                 }
-            })
+            }, shape = avatarShape)
     } }
     if (editingBio) Dialog(onDismissRequest = { if (!busy) editingBio = false }) {
         GlassSurface(Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp)) {
@@ -385,7 +394,7 @@ fun FeedScreen(onBack: () -> Unit, onOpenImage: (String) -> Unit) {
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                             .clickable(enabled = !busy) { recipient = ta.id }.padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Avatar(ta.avatar, ta.avatarEmoji ?: avatarLetter(ta.name, "TA"), 36.dp)
+                            Avatar(ta.avatar, ta.avatarEmoji ?: avatarLetter(ta.name, "TA"), 36.dp, shape = avatarShape, frame = settings.taAvatarFrames[ta.id.toString()])
                             Text(ta.name.ifBlank { "TA" }, color = palette.content, modifier = Modifier.weight(1f))
                             RadioButton(recipient == ta.id, null, enabled = !busy)
                         }
@@ -493,11 +502,10 @@ fun FeedScreen(onBack: () -> Unit, onOpenImage: (String) -> Unit) {
     deleting?.let { post -> Dialog(onDismissRequest = { if (!busy) deleting = null }) {
         GlassSurface(Modifier.fillMaxWidth(), style = palette.card, shape = GlassShape.Rounded(28.dp), contentPadding = PaddingValues(20.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("删除这条动态？", color = palette.content, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                Text("这条动态和下面的回复会一起删除。", color = palette.contentSecondary, fontSize = 14.sp)
+                Text("删除这条？", color = palette.content, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Row(Modifier.align(Alignment.End)) {
                     TextButton({ deleting = null }, enabled = !busy) { Text("取消") }
-                    TextButton({ act { c.feed.delete(post.id); deleting = null } }, enabled = !busy) { Text("删除") }
+                    TextButton({ act { c.feed.delete(post.id); deleting = null } }, enabled = !busy) { Text("删除", color = palette.error) }
                 }
             }
         }

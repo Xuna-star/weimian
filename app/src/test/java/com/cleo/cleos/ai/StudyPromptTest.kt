@@ -12,7 +12,13 @@ class StudyPromptTest {
     private val now = ZonedDateTime.parse("2026-11-09T14:00:00+08:00")
     private val snapshot = """{"books":[{"title":"STUDY_CANARY","read_characters":24000,"last_read_at":${now.toInstant().toEpochMilli() - 1000}}],"wishes":[],"more":false}"""
     private fun prompt(enabled: Boolean = true, rows: List<MessageEntity> = history, snapshot: String = this.snapshot, background: Boolean = false) = Prompt.messages(
-        AppSettings(tools = if (enabled) setOf(ToolGroup.WorldRecall) else emptySet()), ta, rows, now, studyMemory = snapshot, studyBackground = background)
+        AppSettings(tools = if (enabled) setOf(ToolGroup.WorldRecall) else emptySet()), ta, rows, now,
+        tools = if (enabled) setOf(ToolGroup.WorldRecall) else emptySet(),
+        studyMemory = snapshot, studyBackground = background)
+    @Test fun toolsWithheldThisRoundSkipSnapshotEvenIfSettingIsOn() {
+        val p = Prompt.messages(AppSettings(tools = setOf(ToolGroup.WorldRecall)), ta, history, now, studyMemory = snapshot)
+        assertFalse(p.joinToString().contains("STUDY_CANARY"))
+    }
     @Test fun privateChatIncludesBookSnapshotBeforeUserWordsInUncachedTurn() {
         val p = prompt(); assertFalse(p.first().content.contains("STUDY_CANARY"))
         assertTrue(p.last().content.contains("STUDY_CANARY")); assertTrue(p.last().content.contains("已上架不等于已读"))

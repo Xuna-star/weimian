@@ -50,7 +50,7 @@ class MessageStyleTest {
     @Test fun disabledMessageAbilityNeverGetsCalledByThePreference() {
         for (style in MessageStyle.entries) {
             assertFalse(style.instruction(false).contains("send_message"))
-            assertTrue(style.instruction(false).contains("直接用完整的普通正文回复"))
+            assertTrue(style.instruction(false).contains("直接写正文即可"))
         }
         assertTrue(MessageStyle.Separate.instruction(true).contains("在同一次回复中按顺序调用几次 send_message"))
     }

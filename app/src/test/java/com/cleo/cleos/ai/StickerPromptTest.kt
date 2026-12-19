@@ -30,11 +30,12 @@ class StickerPromptTest {
         assertTrue(on.contains("[[sticker:名字]]"))
         assertTrue(on.contains("例如 [[sticker:兔子晕倒]]"))
         assertTrue(on.contains("只返回文字"))
-        assertTrue(on.contains("不沿用历史回复里关于能否发送的判断"))
+        assertTrue(on.contains("不沿用旧聊天里关于能否发送的判断"))
         assertFalse(on.contains("send_message"))
         assertTrue(on.contains("兔子晕倒：转圈圈倒下"))
         val off = Prompt.messages(AppSettings(), ta, history, now, stickers = book, sendStickers = false).first().content
         assertFalse(off.contains("sticker"))
+        assertFalse(off.contains("表情包"))
         assertFalse(off.contains("兔子晕倒"))
         val none = Prompt.messages(AppSettings(), ta, history, now, stickers = StickerBook.EMPTY, sendStickers = true).first().content
         assertFalse("no collection, nothing to offer", none.contains("sticker"))
@@ -50,9 +51,10 @@ class StickerPromptTest {
     }
 
     @Test
-    fun theListComesBeforeWhatChangesMoreOften() {
-        val s = Prompt.system(AppSettings(), ta, recap = "我们聊了猫。", stickers = listOf(dizzy))
-        assertTrue(s.indexOf("兔子晕倒") in 0 until s.indexOf("【前情提要】"))
+    fun theListComesLastSoAddingOneStickerCostsOnlyThatBlock() {
+        val s = Prompt.system(AppSettings(), ta, stickers = listOf(dizzy))
+        assertTrue(s.indexOf("兔子晕倒") > s.indexOf("这是手机上的聊天"))
+        assertTrue("nothing may follow the menu", s.trimEnd().endsWith("兔子晕倒") || s.trimEnd().endsWith(dizzy.description.trim()))
     }
 
     @Test
@@ -65,7 +67,7 @@ class StickerPromptTest {
             assertTrue(out.last().content.endsWith("[摸摸]"))
         }
         val none = Prompt.messages(AppSettings(), ta, emptyList(), now, sendStickers = true).first().content
-        assertTrue(none.contains("没有可发送的表情包"))
+        assertTrue(none.contains("没有可发的表情包"))
         assertTrue(none.contains("方括号文字只是动作描述"))
     }
 

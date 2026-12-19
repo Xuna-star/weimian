@@ -4,11 +4,9 @@ import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
 import com.cleo.cleos.ai.ChatRepository
-import com.cleo.cleos.ai.MemoryKinds
 import com.cleo.cleos.data.db.AppDatabase
 import com.cleo.cleos.data.db.ConversationEntity
 import com.cleo.cleos.data.db.LoreEntity
-import com.cleo.cleos.data.db.MemoryEntity
 import com.cleo.cleos.data.db.MessageEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,25 +22,6 @@ import java.io.InputStream
 import java.util.Base64
 
 class ImportException(message: String) : Exception(message)
-
-/** What a memory import brought in: topics added, details added, and topics their kind had no room for. */
-data class MemoryImport(
-    val added: Int,
-    val details: Int,
-    /** Their kind was full; they went to 设定 instead (still here, still readable, just not in every prompt). */
-    val moved: Int = 0,
-)
-
-/** One topic as a foreign file has it: what it is, the line the TA reads, and the details behind it. */
-data class ImportedMemory(
-    val kind: String,
-    val name: String,
-    val summary: String,
-    val details: List<String>,
-    val pinned: Boolean,
-    val createdAt: Long,
-    val updatedAt: Long,
-)
 
 /** One 设定 entry out of a world book: what brings it up, and what is true about it. */
 data class ImportedLore(
@@ -74,7 +53,6 @@ data class ImportedMessage(val fromMe: Boolean, val content: String, val at: Lon
 data class ForeignExport(
     val cards: List<ImportedCard> = emptyList(),
     val lore: List<ImportedLore> = emptyList(),
-    val memories: List<ImportedMemory> = emptyList(),
     val chats: List<ImportedChat> = emptyList(),
 ) {
     val books: List<String> get() = lore.map { it.book }.filter { it.isNotEmpty() }.distinct()
@@ -84,165 +62,14 @@ data class ForeignExport(
 
     /** Nothing in it had any of the four shapes. */
     val empty: Boolean
-        get() = cards.isEmpty() && lore.isEmpty() && memories.isEmpty() && chats.none { it.messages.isNotEmpty() }
+        get() = cards.isEmpty() && lore.isEmpty() && chats.none { it.messages.isNotEmpty() }
 }
 
-/**
- * Memory as it comes from any file that isn't this app's own backup: a JSON array, a JSON
- * object wrapping one, or plain text / Markdown. Every entry becomes one topic about the
- * person ("profile" unless the file says otherwise); what is already here is matched by name.
- */
-object ForeignMemory {
-    private val NAME_KEYS = listOf("name", "title", "topic", "key", "label")
-    private val SUMMARY_KEYS = listOf("summary", "content", "text", "value", "body", "description", "note", "fact")
-    private val DETAIL_KEYS = listOf("details", "items", "notes", "list", "bullets", "tags")
-    private val KIND_KEYS = listOf("kind", "category", "type")
-    private val WRAPPER_KEYS = listOf("memories", "memory", "facts", "items", "list", "data", "entries")
-
-    /** Reads a third-party memory file. Throws [ImportException] when nothing can be read. */
-    fun parse(text: String): List<ImportedMemory> {
-        val body = text.trim()
-        if (body.isEmpty()) throw ImportException("文件是空的")
-        // Only an array or an object is a JSON memory file. Anything else the reader makes of the
-        // text — a line of words with no punctuation parses as a bare literal — is plain text.
-        val json = runCatching { Json.parseToJsonElement(body) }.getOrNull()
-        val items = when (json) {
-            is JsonArray, is JsonObject -> fromJson(json)
-            else -> fromText(body)
-        }
-        if (items.isEmpty()) throw ImportException("没读出来记忆：文件里没有能当成记忆的条目")
-        return items
-    }
-
-    private fun fromJson(root: JsonElement): List<ImportedMemory> {
-        val elements: List<JsonElement> = when (root) {
-            is JsonArray -> root
-            is JsonObject -> WRAPPER_KEYS.firstNotNullOfOrNull { root[it] as? JsonArray } ?: listOf(root)
-            else -> emptyList()
-        }
-        return elements.mapNotNull { element(it) }
-    }
-
-    /** One array of entries, for a reader that found them itself (ForeignFile). */
-    internal fun entries(list: JsonArray): List<ImportedMemory> = list.mapNotNull { element(it) }
-
-    private fun element(e: JsonElement): ImportedMemory? = when (e) {
-        is JsonPrimitive -> e.contentOrNull?.trim()?.takeIf { it.isNotEmpty() && e.isString }?.let { plain(it) }
-        is JsonObject -> {
-            val name = key(e, NAME_KEYS)
-            val summary = key(e, SUMMARY_KEYS)
-            val details = strings(DETAIL_KEYS.firstNotNullOfOrNull { e[it] })
-            if (name.isNullOrBlank() && summary.isNullOrBlank() && details.isEmpty()) {
-                null
-            } else {
-                topic(
-                    kind = MemoryKinds.of(key(e, KIND_KEYS)?.lowercase())?.key ?: "profile",
-                    name = name.orEmpty(),
-                    summary = summary.orEmpty(),
-                    details = details,
-                    pinned = (e["pinned"] as? JsonPrimitive)?.booleanOrNull == true,
-                )
-            }
-        }
-        else -> null
-    }
-
-    private fun key(o: JsonObject, keys: List<String>): String? = keys.firstNotNullOfOrNull { k ->
-        (o[k] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.ifEmpty { null }
-    }
-
-    private fun strings(e: JsonElement?): List<String> = when (e) {
-        is JsonArray -> e.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.ifEmpty { null } }
-        is JsonPrimitive -> listOfNotNull(e.contentOrNull?.trim()?.ifEmpty { null })
-        else -> emptyList()
-    }
-
-    /** One plain line: "名字: 内容" splits into a name and a summary, anything else is its own. */
-    private fun plain(s: String): ImportedMemory {
-        val m = SPLIT.find(s.trim())
-        val name = m?.groupValues?.get(1)?.trim().orEmpty()
-        val summary = m?.groupValues?.get(2)?.trim().orEmpty()
-        return topic("profile", name, summary.ifEmpty { name.ifEmpty { s.trim() } })
-    }
-
-    /**
-     * One topic, cut to what the memory keeps: a name of [MemoryKinds.NAME_MAX], a summary of
-     * [MemoryKinds.SUMMARY_MAX], details of [MemoryKinds.DETAILS] at [MemoryKinds.DETAIL_MAX] each.
-     * The summary is the one line the TA reads with every message, so what a file's paragraph
-     * holds past it is kept as details rather than lost.
-     */
-    internal fun topic(
-        kind: String,
-        name: String,
-        summary: String,
-        details: List<String> = emptyList(),
-        pinned: Boolean = false,
-    ): ImportedMemory {
-        val n = name.trim().take(MemoryKinds.NAME_MAX)
-        val whole = summary.trim()
-        val s = whole.take(MemoryKinds.SUMMARY_MAX)
-        val extra = if (whole.length > MemoryKinds.SUMMARY_MAX) whole.chunked(MemoryKinds.DETAIL_MAX) else emptyList()
-        return ImportedMemory(
-            kind = kind,
-            name = n.ifEmpty { s.take(NAME_FROM_SUMMARY) },
-            summary = s.ifEmpty { n },
-            details = (extra + details)
-                .filter { it.isNotBlank() }
-                .map { it.trim().take(MemoryKinds.DETAIL_MAX) }
-                .take(MemoryKinds.DETAILS),
-            pinned = pinned,
-            createdAt = 0L,
-            updatedAt = 0L,
-        )
-    }
-
-    /** Plain text / Markdown: blank lines and bullets split topics, the rest joins into one. */
-    private fun fromText(text: String): List<ImportedMemory> {
-        val out = mutableListOf<ImportedMemory>()
-        val buffer = StringBuilder()
-        fun flush() {
-            val s = buffer.toString().trim()
-            buffer.setLength(0)
-            if (s.isNotEmpty()) out += plain(s)
-        }
-        for (raw in text.lines()) {
-            val line = raw.trim()
-            if (line.isEmpty()) { flush(); continue }
-            val bullet = BULLET.find(line)
-            if (bullet != null) {
-                flush()
-                val t = line.substring(bullet.value.length).trim()
-                if (t.isNotEmpty()) out += plain(t)
-            } else {
-                buffer.appendLine(line.removePrefix("#").trim())
-            }
-        }
-        flush()
-        return out
-    }
-
-    private const val NAME_FROM_SUMMARY = 12
-    private val SPLIT = Regex("^([^:：]{1,24})[:：]\\s*(.+)$")
-    private val BULLET = Regex("^(?:[-*+•]|\\d+[.、)])\\s+")
-}
-
-/**
- * Reads what another app exported, whatever module it is. A 角色卡 is who a character is; a
- * 世界书 is the world they live in; a 记忆库 is what their app remembers; a 聊天记录 is what
- * was said. One file may hold one of them, or all four one after another.
- *
- * A 角色卡 comes in two shapes and both are read: the 酒馆 one that most apps write and read
- * each other's cards with, and Operit's own, which its card backup is made of — a file holding
- * every card it has, read as one card after another.
- *
- * Anything that is none of the four is read as memory the way it always was, so a plain text
- * or Markdown file of notes still works.
- */
 object ForeignFile {
     /** Detect the container from its content, including files with an incorrect MIME type/name. */
     fun read(bytes: ByteArray, mimeType: String? = null): ForeignExport {
         PngCard.json(bytes)?.let { return read(it) }
-        if (DocxText.isZip(bytes)) return ForeignExport(memories = ForeignMemory.parse(DocxText.read(bytes)))
+        if (DocxText.isZip(bytes)) throw ImportException("Word 文档导入已停用：文档内容原本会作为记忆导入，而记忆库已移除。请改用 JSON 角色卡、设定或聊天记录文件。")
         val ole = byteArrayOf(0xd0.toByte(), 0xcf.toByte(), 0x11, 0xe0.toByte(), 0xa1.toByte(), 0xb1.toByte(), 0x1a, 0xe1.toByte())
         if (bytes.size >= ole.size && ole.indices.all { bytes[it] == ole[it] })
             throw ImportException("旧版 DOC 或加密 Word 文档暂不支持，请另存为未加密的 .docx 再导入")
@@ -315,19 +142,13 @@ object ForeignFile {
             val many = ForeignExport(
                 cards = blocks.flatMap { cardBodies(it) }.map(::aCard),
                 lore = blocks.flatMap { lore(it) },
-                memories = blocks.flatMap { memories(it) },
                 chats = blocks.flatMap { chats(it) },
             )
             if (!many.empty) return many
         }
-        return try {
-            ForeignExport(memories = ForeignMemory.parse(body))
-        } catch (e: ImportException) {
-            // A file that is none of the four is still read as notes (ForeignMemory does that, and
-            // the throw comes from there). When it is not notes either, say what it does hold: that
-            // line, sent on, is where reading this kind of file starts.
-            throw ImportException(unknown(json) ?: e.message.orEmpty())
-        }
+        // Nothing this app can still take. Plain notes used to be read as memory; with the memory
+        // library gone there is nothing to read them into, so say what the file does hold instead.
+        throw ImportException(unknown(json) ?: "这个文件里没有能认出来的角色卡、设定或聊天记录。")
     }
 
     /** What a file that could not be read at all turned out to have in it, by its outermost keys. */
@@ -347,7 +168,6 @@ object ForeignFile {
             // each, and the world book a card carries inside itself comes along with it.
             return ForeignExport(cards = cards.map(::aCard), lore = cards.flatMap(::book))
         }
-        memories(o).takeIf { it.isNotEmpty() }?.let { return ForeignExport(memories = it) }
         return null
     }
 
@@ -525,16 +345,6 @@ object ForeignFile {
         }
     }
 
-    /** What a 记忆库 holds: the memories, and the person's own idea of themselves beside them. */
-    private fun memories(o: JsonObject): List<ImportedMemory> {
-        val out = mutableListOf<ImportedMemory>()
-        (o["memories"] as? JsonArray)?.let { out += ForeignMemory.entries(it) }
-        val profile = o["user_profile"] as? JsonObject
-        val persona = profile?.let { text(it["persona"]) }.orEmpty()
-        if (persona.isNotEmpty()) out += ForeignMemory.topic("profile", "人设", persona)
-        return out
-    }
-
     /**
      * The top-level `{…}` runs of a file that is not one JSON document: an export that holds
      * several modules, one after another. Only used when they are most of the file, so a text
@@ -671,7 +481,6 @@ class ForeignImport(
             if (made.isEmpty()) target = id
             made += id to card.name
         }
-        val memories = if (file.memories.isEmpty()) MemoryImport(0, 0) else merge(file.memories, target, now)
         val lore = addLore(file.lore, target, now)
         // Keep archive conversations separate; never silently discard all but the first.
         val greeting = file.card?.greeting.orEmpty()
@@ -702,7 +511,6 @@ class ForeignImport(
         ForeignImportResult(
             newTas = made.map { it.second },
             newTaId = if (made.isEmpty()) null else target,
-            memories = memories,
             lore = lore,
             books = file.books,
             chatTitle = title,
@@ -711,73 +519,6 @@ class ForeignImport(
             chatTruncated = cut,
             chatbox = chatbox != null,
         )
-    }
-
-    /** Memory topics merge into what the TA already has: the same name fills in, a new name is added. */
-    private suspend fun merge(imported: List<ImportedMemory>, companionId: Long, now: Long): MemoryImport {
-        var added = 0
-        var details = 0
-        var moved = 0
-        db.withTransaction {
-            val have = db.memories().allFor(companionId).toMutableList()
-            // Every topic's line goes with every message, so a kind holds [MemoryKinds.PER_KIND] of
-            // them and no more, the same as when the TA remembers something itself: a person who
-            // brings over more than that is told where the rest went rather than quietly making
-            // every message longer.
-            val room = MemoryKinds.all
-                .associate { kind -> kind.key to (MemoryKinds.PER_KIND - have.count { it.kind == kind.key }).coerceAtLeast(0) }
-                .toMutableMap()
-            // What a full kind cannot take goes to 设定, which is only a list of titles until the TA
-            // looks one up: nothing there costs what a memory would have, and a person who handed
-            // over a pile of them gets the pile rather than two thirds of it. The ones already
-            // there, by title and text, are left be: importing the same file twice changes nothing.
-            val kept = db.lore().allFor(companionId)
-            val known = kept.map { it.title.trim() to it.content.trim() }.toMutableSet()
-            var position = (kept.filter { it.book == MOVED_BOOK }.maxOfOrNull { it.position } ?: -1) + 1
-            for (m in imported) {
-                val same = have.firstOrNull { it.name.trim() == m.name.trim() }
-                if (same != null) {
-                    val old = MemoryDetails.decode(same.details)
-                    val merged = (old + m.details.filter { it !in old }).take(MemoryKinds.DETAILS)
-                    if (merged.size > old.size) {
-                        // Filling in isn't news: the topic keeps the date it was last noted. A third-party
-                        // file says nothing about when it was noted, so there is no newer date to take.
-                        db.memories().update(same.copy(details = MemoryDetails.encode(merged)))
-                        details += merged.size - old.size
-                    }
-                    continue
-                }
-                if ((room[m.kind] ?: 0) > 0) {
-                    room[m.kind] = (room[m.kind] ?: 1) - 1
-                    val entity = m.entity(companionId, now)
-                    // Kept in [have] as well, so a file naming the same topic twice makes one.
-                    have += entity.copy(id = db.memories().insert(entity))
-                    added++
-                    continue
-                }
-                val title = m.name.trim().ifEmpty { m.summary.trim() }.take(TITLE_MAX)
-                val body = (listOf(m.summary.trim()) + m.details).filter { it.isNotEmpty() }.joinToString("\n")
-                if (body.isEmpty() || !known.add(title to body)) continue
-                db.lore().insert(
-                    LoreEntity(
-                        companionId = companionId,
-                        book = MOVED_BOOK,
-                        title = title,
-                        // No words of its own to bring it up by: the TA finds it by searching
-                        // 「记忆」 for what it is about, or by the title in front of it.
-                        keys = LoreKeys.encode(emptyList()),
-                        content = body.take(CONTENT_MAX),
-                        enabled = true,
-                        position = position++,
-                        source = MemoryEntity.SOURCE_IMPORT,
-                        createdAt = now,
-                        updatedAt = now,
-                    ),
-                )
-                moved++
-            }
-        }
-        return MemoryImport(added, details, moved)
     }
 
     /** 设定 entries, skipping the ones already there: importing the same book twice changes nothing. */
@@ -797,7 +538,7 @@ class ForeignImport(
                         content = e.content.take(CONTENT_MAX),
                         enabled = e.enabled,
                         position = e.position,
-                        source = MemoryEntity.SOURCE_IMPORT,
+                        source = "import",
                         createdAt = now,
                         updatedAt = now,
                     ),
@@ -839,18 +580,6 @@ class ForeignImport(
             rows.size
         }
 
-    private fun ImportedMemory.entity(companionId: Long, now: Long) = MemoryEntity(
-        companionId = companionId,
-        kind = kind,
-        name = name,
-        summary = summary,
-        details = MemoryDetails.encode(details.take(MemoryKinds.DETAILS)),
-        pinned = pinned,
-        source = MemoryEntity.SOURCE_IMPORT,
-        createdAt = createdAt.takeIf { it > 0 } ?: now,
-        updatedAt = updatedAt.takeIf { it > 0 } ?: now,
-    )
-
     private fun readAtMost(input: InputStream, max: Int): ByteArray {
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(64 * 1024)
@@ -879,11 +608,6 @@ class ForeignImport(
         /** A conversation title is a heading, not a sentence. */
         private const val TITLE_MAX = 60
 
-        /**
-         * The 设定 book the memories a full kind could not take go into. A book of their own, so the
-         * page groups them and the person can see at a glance what came over this way.
-         */
-        private const val MOVED_BOOK = "搬来的记忆"
     }
 }
 
@@ -896,7 +620,6 @@ data class ForeignImportResult(
     val newTas: List<String> = emptyList(),
     /** That first TA, so the page can follow them. Null when the file had no 角色卡. */
     val newTaId: Long? = null,
-    val memories: MemoryImport = MemoryImport(0, 0),
     val lore: Int = 0,
     /** The world books those entries came from. */
     val books: List<String> = emptyList(),
@@ -924,12 +647,6 @@ data class ForeignImportResult(
                 "文件里有一张角色卡，照它新开了一个 TA「${who[0]}」"
             }
         }
-        if (memories.added > 0 || memories.details > 0) {
-            parts += buildString {
-                append("记下 ${memories.added} 件事")
-                if (memories.details > 0) append("、${memories.details} 条细节")
-            }
-        }
         if (lore > 0) {
             val named = books.take(2).joinToString("、") { "《$it》" }
             val from = when {
@@ -938,9 +655,6 @@ data class ForeignImportResult(
                 else -> "（$named）"
             }
             parts += "搬来 $lore 条设定$from"
-        }
-        if (memories.moved > 0) {
-            parts += "还有 ${memories.moved} 条同类满了，放进了「设定」（那边要用才查，随时能删）"
         }
         if (chatMessages > 0) parts += if (chatConversations > 1) {
             "搬来 ${chatConversations} 段对话，共 ${chatMessages} 句聊天"

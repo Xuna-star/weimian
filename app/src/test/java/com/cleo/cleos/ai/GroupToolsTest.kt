@@ -144,7 +144,7 @@ class GroupToolsTest {
         val request = GroupChatRules.request(ChatGroupEntity(1, "group", 0, 0), members, ta, listOf(row), "user", emptyList(), ZonedDateTime.now(), tools = specs)
         assertEquals("user", request.last().role); assertTrue(request.last().content.contains("成员 20"))
         assertTrue(request.last().content.contains("sunny")); assertTrue(request.all { it.toolCalls.isEmpty() && it.toolCallId == null })
-        assertTrue(request.first().content.contains("get_weather")); assertTrue(request.first().content.contains("没有私人记忆"))
+        assertTrue(request.first().content.contains("get_weather")); assertTrue(request.first().content.contains("群内没有日记"))
     }
     private inline fun <reified T> unused(): T = Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { _, method, _ ->
         error("private DAO must not run: ${method.name}")

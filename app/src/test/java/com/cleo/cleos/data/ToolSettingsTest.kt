@@ -32,11 +32,11 @@ class ToolSettingsTest {
     fun choicesSurviveAndGroupsAddedLaterGetTheirDefault() {
         val chosen = setOf(ToolGroup.Todos, ToolGroup.Diary)
         assertEquals(chosen, decodeTools(encodeTools(chosen)))
-        // Written before Secrets, Avatar, Messages, Memory, Lore and the rest existed: never
+        // Written before Secrets, Avatar, Messages, Lore and the rest existed: never
         // chosen, so they take their default (on).
         assertEquals(
             chosen + ToolGroup.Secrets + ToolGroup.Avatar + ToolGroup.Messages + ToolGroup.Letters +
-                ToolGroup.Memory + ToolGroup.Lore + ToolGroup.Alarm + ToolGroup.Stickers + ToolGroup.Pat + ToolGroup.Feed + ToolGroup.FeedActions,
+                ToolGroup.Lore + ToolGroup.Alarm + ToolGroup.Stickers + ToolGroup.Pat + ToolGroup.Feed + ToolGroup.FeedActions,
             decodeTools("Todos:on,Diary:on,AiDiary:off,Weather:off"),
         )
     }
@@ -46,7 +46,7 @@ class ToolSettingsTest {
         // 0.3.0 listed only the groups that were on, and knew Todos, Diary and Weather.
         val newer = setOf(
             ToolGroup.AiDiary, ToolGroup.Secrets, ToolGroup.Avatar, ToolGroup.Messages, ToolGroup.Letters,
-            ToolGroup.Memory, ToolGroup.Lore, ToolGroup.Alarm, ToolGroup.Stickers, ToolGroup.Pat, ToolGroup.Feed, ToolGroup.FeedActions,
+            ToolGroup.Lore, ToolGroup.Alarm, ToolGroup.Stickers, ToolGroup.Pat, ToolGroup.Feed, ToolGroup.FeedActions,
         )
         assertEquals(setOf(ToolGroup.Todos, ToolGroup.Weather) + newer, decodeTools("Todos,Weather"))
         // Everything switched off then stays off; the newer groups still start on.

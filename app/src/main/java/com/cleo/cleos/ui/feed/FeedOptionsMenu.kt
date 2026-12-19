@@ -29,6 +29,7 @@ import com.cleo.cleos.glass.GlassSurface
 import com.cleo.cleos.glass.LocalGlassPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.cleo.cleos.ui.common.popupGlassStyle
 
 /** Lives next to the ellipsis so the popup follows that button, even when the title changes. */
 @Composable
@@ -69,7 +70,7 @@ internal fun FeedOptionsMenu(
                     transformOrigin = TransformOrigin(1f, 0f)
                 },
                 backdrop = backdrop,
-                style = palette.card,
+                style = popupGlassStyle(palette),
                 shape = GlassShape.Rounded(20.dp),
                 contentPadding = PaddingValues(8.dp),
             ) {

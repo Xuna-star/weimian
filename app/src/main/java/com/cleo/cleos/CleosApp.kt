@@ -16,7 +16,6 @@ import com.cleo.cleos.ai.Later
 import com.cleo.cleos.ai.Letters
 import com.cleo.cleos.ai.Listening
 import com.cleo.cleos.ai.Lyrics
-import com.cleo.cleos.ai.PersonaMemory
 import com.cleo.cleos.ai.PhoneCalendar
 import com.cleo.cleos.ai.PhoneClock
 import com.cleo.cleos.ai.PhoneLocation
@@ -43,6 +42,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -56,7 +57,19 @@ class CleosApp : Application() {
         // Before anything that could fail: a crash while the rest is set up is kept too.
         CrashLog.install(this)
         container = AppContainer(this)
-        container.notifier.channels()
+        // Up first, while the app is in front: this is the one moment the phone lets a foreground
+        // service start, and leaving it is the moment it doesn't (AppContainer, ReplyKeeper).
+        KeepAliveService.start(this)
+        // Nothing below is needed for the first frame, and each of them touches the database or
+        // WorkManager: done here they hold the window back, so they go out once it is up.
+        container.appScope.launch { container.notifier.channels() }
+        // Keep the island toggle in sync so ongoing call / reply notifications can be promoted.
+        container.appScope.launch {
+            container.settings.settings.collect {
+                container.notifier.islandEnabled = it.islandEnabled
+                container.notifier.replyIslandEnabled = it.replyIslandEnabled
+            }
+        }
     }
 }
 
@@ -84,13 +97,17 @@ class AppContainer(context: Context) {
         SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error -> CrashLog.note(context, error) },
     )
 
-    val db: AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, "cleos.db").build()
+    val db: AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, "cleos.db")
+        .addMigrations(AppDatabase.MIGRATION_73_74, AppDatabase.MIGRATION_74_75, AppDatabase.MIGRATION_75_76, AppDatabase.MIGRATION_76_77, AppDatabase.MIGRATION_77_78, AppDatabase.MIGRATION_78_79, AppDatabase.MIGRATION_79_80)
+        .build()
     val focus = com.cleo.cleos.focus.FocusRepository(context, db)
     val settings = SettingsRepository(context)
     val secrets = SecretStore(context)
     val httpPermissions = com.cleo.cleos.data.HttpPermissions(secrets)
     val modelProfiles = com.cleo.cleos.data.ModelProfiles(secrets)
     val images = ImageStore(context)
+    /** The sound of calls, in the app's own files (see Calls). */
+    val callRecordings = com.cleo.cleos.data.CallRecordings(context, db)
     val feed = com.cleo.cleos.data.FeedRepository(db, images)
 
     private val http = com.cleo.cleos.network.EndpointTransport.clientBuilder()
@@ -104,11 +121,14 @@ class AppContainer(context: Context) {
 
     internal val updates = Updates(context, http, version)
 
-    val companions = Companions(db, settings, secrets, images)
+    val companions = Companions(db, settings, secrets, images, callRecordings)
     val toolDiagnostics = com.cleo.cleos.diagnostics.ToolDiagnostics(context)
     val chatClient = ChatClient(http, diagnostic = { toolDiagnostics.record(it) }, prepare = { request, url ->
         com.cleo.cleos.network.EndpointTransport.prepare(request, url, httpPermissions.allowed(url))
-    })
+    }, customHeader = { settings.current().let { it.customHeaderName to it.customHeaderValue } },
+        // Replies are given room of their own: a relay that states no limit picks one, and a
+        // small pick cuts a sentence in half (see OutputLimit).
+        replyRoom = { com.cleo.cleos.ai.OutputLimit.initial(settings.current().contextWindow) })
     val focusCompanion by lazy { com.cleo.cleos.focus.FocusCompanion(db, secrets::key, secrets::revision,
         com.cleo.cleos.ai.FocusCompanionReader(chatClient), appScope) }
     val feedNews = com.cleo.cleos.ai.FeedNews(http.newBuilder().callTimeout(18, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build())
@@ -118,13 +138,17 @@ class AppContainer(context: Context) {
     ) { settings.current().photoLibrary }
     val feedAi = com.cleo.cleos.ai.FeedAi(db, settings, secrets, chatClient, feedNews, feed, images, photoSource)
     private val calendar = PhoneCalendar(context)
+    /** The TA's pictures. Asked from here so that it has the TA's own service and key. */
+    val photoMaker = com.cleo.cleos.ai.PhotoMaker(http, secrets, images, prepare = { request, url, allowHttp ->
+        com.cleo.cleos.network.EndpointTransport.prepare(request, url, allowHttp)
+    }, allowHttp = { httpPermissions.allowed(it) }, ta = { id ->
+        db.companions().get(id)?.let { ta -> com.cleo.cleos.ai.ApiEndpoint(ta.apiBaseUrl, secrets.key(ta.apiBaseUrl).orEmpty(), ta.apiModel) }
+    }, diagnostic = { toolDiagnostics.record(it) })
 
     /** What the phone is playing, and its words: the chat's 一起听 bar, a reply's line about it, music_control. */
     val music = PhoneMusic(context)
     val lyrics = Lyrics(http, "Cleos/$version (${Releases.url(Releases.HOSTS.first())})", appScope)
     // Typed: its note_for_later reaches [later], which is made further down from what uses this.
-    val memoryStore = com.cleo.cleos.data.MemoryStore(db)
-    val memoryOrganizer by lazy { com.cleo.cleos.ai.MemoryOrganizer(db,memoryStore,settings,secrets,chatClient) }
     val tools: ToolBox = ToolBox(
         db.todos(),
         db.diary(),
@@ -132,9 +156,6 @@ class AppContainer(context: Context) {
         requests = { id -> db.messages().requestsBy(id).mapNotNull { SecretRequests.decode(it.content) } },
         avatar = AiSelfAvatar(db, images, companions),
         letters = { id -> db.letters().allFor(id) },
-        memories = db.memories(),
-        memoryHistory = com.cleo.cleos.ai.MemoryHistory(db.messages(), db.conversations()),
-        memoryStore = memoryStore,
         lore = db.lore(),
         location = PhoneLocation(context, http),
         later = { later },
@@ -148,6 +169,31 @@ class AppContainer(context: Context) {
         feedActions = com.cleo.cleos.ai.FeedActions(db.feed(), { id -> db.companions().get(id) != null },
             { action -> db.withTransaction { action() } }),
         photos = com.cleo.cleos.ai.PhotoBook(photoSource, diagnostic = { toolDiagnostics.record(it) }),
+        photoMaker = photoMaker,
+        album = object : com.cleo.cleos.ai.AlbumSource {
+            override suspend fun photos(companionId: Long): List<com.cleo.cleos.ai.AlbumPhoto> {
+                // The TA is told which shelf a picture is on, so "那本相册里的" means something.
+                val shelves = db.worldAlbum().albums(companionId).associate { it.id to it.name }.toMutableMap()
+                // The default shelf is album 0 and has no row; its name is a setting, so a TA
+                // that has been told about it says the same name the person sees.
+                runCatching { settings.settings.first() }.getOrNull()?.albumNames?.get(companionId.toString())
+                    ?.takeIf { it.isNotBlank() }?.let { shelves[0L] = it }
+                return db.worldAlbum().photos(companionId).map {
+                    com.cleo.cleos.ai.AlbumPhoto(it.id, it.file, it.caption, it.createdAt, shelves[it.albumId].orEmpty())
+                }
+            }
+            override suspend fun add(companionId: Long, file: String, caption: String) {
+                val createdAt = db.companions().get(companionId)?.createdAt ?: throw IllegalStateException("这位 TA 已经不在了")
+                val picture = images.file(file)
+                check(picture.isFile) { "照片已经不在手机里了" }
+                worldAlbum.add(companionId, createdAt, worldAlbum.revision(), android.net.Uri.fromFile(picture), caption = caption)
+            }
+        },
+        lastPicture = { conversation ->
+            db.messages().lastPicture(conversation)?.let { row ->
+                com.cleo.cleos.data.MessageImages.decode(row.images).lastOrNull()?.file
+            }
+        },
         requestCall = { conversation,ta,reason -> incomingCalls.request(conversation,ta,reason).id },
         phoneStatus = com.cleo.cleos.ai.GuardedPhoneStatus(com.cleo.cleos.ai.PhoneStatusReader(context)) { settings.current().tools },
         worldRecall = { args, ta, publicOnly -> db.withTransaction {
@@ -165,18 +211,32 @@ class AppContainer(context: Context) {
         diagnostic = { toolDiagnostics.record(it) },
         permitted = { server -> com.cleo.cleos.network.EndpointTransport.httpOrigin(server.url) == null || httpPermissions.allowed(server.url, server.id) },
     )
+    /** The Serein memory library panel; talks to the memory server over the same MCP client. */
+    val sereinPanel = com.cleo.cleos.data.SereinPanel(mcp, http, secrets,
+        prepare = { request, server ->
+            com.cleo.cleos.network.EndpointTransport.prepare(request, server.url, httpPermissions.allowed(server.url, server.id))
+        })
     val transcriber = Transcriber(http, secrets)
     val translations by lazy { com.cleo.cleos.data.MessageTranslations(db, secrets::key, secrets::revision,
-        com.cleo.cleos.ai.MessageTranslator(chatClient), appScope, privateBusy = { chat.busy(it) || chat.isTyping(it) }) }
+        com.cleo.cleos.ai.MessageTranslator(chatClient), appScope, privateBusy = { chat.busy(it) || chat.isTyping(it) },
+        featureModel = { settings.current().translateModel }) }
+    /** Translating what the TA thought; separate from the reply's own translation. */
+    val thoughtTranslations by lazy { com.cleo.cleos.data.ThoughtTranslations(db, secrets::key,
+        com.cleo.cleos.ai.MessageTranslator(chatClient), appScope,
+        featureModel = { settings.current().translateModel }) }
     val speaker = Speaker(images, http, secrets)
 
     /** The TA's voice messages beside the ear, on headphones. */
     val ear = EarVoice(context, images)
     val wakeActivities = com.cleo.cleos.ai.WakeActivities(db) { com.cleo.cleos.ai.WakeRecovery.exits(context) }
+    /** Light, factual interactions (read / transcript / playback / draft cleared): stored only, never a model request. */
+    val interactions = com.cleo.cleos.ai.Interactions(db, appScope)
     val chat: ChatRepository = ChatRepository(
         db, settings, secrets, chatClient, tools, images, companions, recaps, mcp, transcriber, speaker, appScope,
         // A reply finished where the person isn't looking (they left, or went to another page): as a notification.
         replied = { ta, conversationId, said ->
+            // Remember this one so the "正在回你" chip can finish as "N 条新消息" before it goes.
+            notifier.noteFinished(ta, conversationId, said.size)
             if (!(visible && chatOnScreen == conversationId)) notifier.messages(ta, conversationId, said)
             if (said.none { it.letterId != null }) followUps.plan(ta, conversationId, said)
             freeTopics.replied(conversationId)
@@ -200,7 +260,7 @@ class AppContainer(context: Context) {
     val notifier = Notifier(context, images)
 
     /** Phone calls with a TA. */
-    val calls = Calls(context, db, chat, companions, settings, transcriber, speaker, appScope,
+    val calls = Calls(context, db, chat, companions, settings, transcriber, speaker, appScope, callRecordings,
         diagnostic={toolDiagnostics.record(it)})
     val groupCalls = com.cleo.cleos.ai.GroupCalls(context, db, groupChat, chat, settings, secrets, transcriber, speaker, appScope,
         diagnostic = { toolDiagnostics.record(it) })
@@ -211,7 +271,6 @@ class AppContainer(context: Context) {
                 groupChat.busyMember(id) || db.conversations().idsFor(id).any { chat.busy(it) || chat.isTyping(it) }
         }, diagnostic = { toolDiagnostics.record(it) },
             beforeArticleDelete = { ta, article -> worldPictures.beforeArticleDelete(ta, article) },
-            readingMemories = { id -> if (com.cleo.cleos.ai.ToolGroup.Memory in settings.current().tools) db.memories().allFor(id) else emptyList() },
             beforeOutsideDelete = { ta, articles -> worldPictures.stopArticles(ta, articles) },
             discardFile = { companions.discardAvatar(it) }, picturePixels = { picture ->
                 kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -252,14 +311,24 @@ class AppContainer(context: Context) {
 
     /** Presentation only: audio outlives destinations and Activity recreation. A new session never matches this ID. */
     val minimizedGroupCall = MutableStateFlow<Long?>(null)
+    /** The same for a call with one TA: set when it is made small, so the call page lets go of it. */
+    val minimizedCall = MutableStateFlow<Long?>(null)
     fun showCall() {
         minimizedGroupCall.value = null
+        minimizedCall.value = null
         if (groupCalls.state.value != null) toolDiagnostics.record("event=group_call_ui route=group_call result=show_requested")
     }
     fun minimizeGroupCall() {
         groupCalls.state.value?.takeIf { it.phase != com.cleo.cleos.ai.CallPhase.Ended }?.let {
             minimizedGroupCall.value = it.session
             toolDiagnostics.record("event=group_call_ui route=group_call result=minimize_requested")
+        }
+    }
+    /** A call with one TA made small: its page closes, the round picture floats over other apps. */
+    fun minimizeCall() {
+        calls.state.value?.takeIf { it.phase != com.cleo.cleos.ai.CallPhase.Ended }?.let {
+            minimizedCall.value = it.session
+            toolDiagnostics.record("event=call_ui route=call result=minimize_requested")
         }
     }
 
@@ -318,6 +387,8 @@ class AppContainer(context: Context) {
     }
 
     init {
+        // Drop any connection baked in by an older private build, then leave the choice to the person.
+        appScope.launch { sereinPanel.forgetLegacyConnection() }
         // Also removes a stale timer notification immediately after a backup replaces the DB.
         appScope.launch { focus.active.collect { focus.reconcile() } }
         // The first TA is made from the old settings before anything asks who is being talked to.
@@ -326,23 +397,25 @@ class AppContainer(context: Context) {
             companions.ensure()
             world.initialize()
             favorites.prune()
-            // What a TA brought from another app used to sit in their persona; it moves into their memory, once.
-            PersonaMemory.migrate(db, System.currentTimeMillis())
             // A call the app was stopped in the middle of ended there.
             incomingCalls.restored()
             chat.closeOpenCalls()
         }
         // Notes still waiting and letters on their way get their background work back, if it was lost.
-        later.reconcile()
-        followUps.restore()
-        freeTopics.restore()
-        feedVisits.restore()
-        worldWritingScheduler.restore()
-        worldReading.restore()
-        worldAlbumScheduler.restore()
-        worldPictureScheduler.restore()
-        worldOutsideScheduler.restore()
-        worldTopicScheduler.restore()
+        // Off the main thread: each of these reads the database and talks to WorkManager, and the
+        // window should not wait for any of it.
+        appScope.launch {
+            later.reconcile()
+            followUps.restore()
+            freeTopics.restore()
+            feedVisits.restore()
+            worldWritingScheduler.restore()
+            worldReading.restore()
+            worldAlbumScheduler.restore()
+            worldPictureScheduler.restore()
+            worldOutsideScheduler.restore()
+            worldTopicScheduler.restore()
+        }
         // A reply under way is what keeps the app running in the background (ReplyKeeper), and this
         // is where that is decided: it goes up the moment one starts — the person is in front then,
         // and the system lets a service start — rather than when they leave, which is the moment

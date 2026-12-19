@@ -1,5 +1,6 @@
 package com.cleo.cleos.ui.world
 
+import com.cleo.cleos.ui.common.GlassDialog
 import com.cleo.cleos.ui.common.TabScrollColumn
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -100,13 +101,19 @@ internal fun WorldWishlist(ta: CompanionEntity?, wishes: List<WorldWishEntity>, 
             }
         }
     }
-    ignoring?.let { w -> AlertDialog(onDismissRequest = { ignoring = null }, title = { Text("忽略这本想读的书？") },
-        text = { Text("会保留在「已处理」中，避免重复提出。书架中的文件不受影响。") },
-        confirmButton = { TextButton(onClick = { ignoring = null; change(w, "ignored") }) { Text("忽略") } },
-        dismissButton = { TextButton(onClick = { ignoring = null }) { Text("取消") } }) }
-    lookup?.let { w -> AlertDialog(onDismissRequest = { lookup = null }, title = { Text("查询公开书目") },
-        text = { Text("将《${w.title}》和作者名发送到 Open Library 查询。不会发送角色设定、聊天、原文或密钥。结果需要你选择确认；找不到不代表这本书不存在。") },
-        confirmButton = { TextButton(onClick = {
+    ignoring?.let { w -> GlassDialog(
+        onDismissRequest = { ignoring = null },
+        title = "忽略这本想读的书？",
+        message = "会保留在「已处理」中，避免重复提出。书架中的文件不受影响。",
+        confirmLabel = "忽略",
+        onConfirm = { ignoring = null; change(w, "ignored") },
+    ) }
+    lookup?.let { w -> GlassDialog(
+        onDismissRequest = { lookup = null },
+        title = "查询公开书目",
+        message = "将《${w.title}》和作者名发送到 Open Library 查询。不会发送角色设定、聊天、原文或密钥。结果需要你选择确认；找不到不代表这本书不存在。",
+        confirmLabel = "查询",
+        onConfirm = {
             lookup = null; working = true
             scope.launch {
                 try { results = w to catalog.search(w.title, w.author) }
@@ -114,19 +121,34 @@ internal fun WorldWishlist(ta: CompanionEntity?, wishes: List<WorldWishEntity>, 
                 catch (_: Exception) { error = "书目查询没有完成，仍保留为未核实；可以稍后再试或直接添加文件" }
                 finally { working = false }
             }
-        }) { Text("查询") } }, dismissButton = { TextButton(onClick = { lookup = null }) { Text("取消") } }) }
-    results?.let { (w, books) -> AlertDialog(onDismissRequest = { results = null }, title = { Text("选择对应的书目") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        },
+    ) }
+    results?.let { (w, books) -> GlassDialog(
+        onDismissRequest = { results = null },
+        title = "选择对应的书目",
+        confirmLabel = "取消",
+        dismissLabel = null,
+        onConfirm = { results = null },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (books.isEmpty()) "没有找到候选书目，书名仍标为未核实。你依然可以添加自己的文件。" else "只确认书目身份，不表示已取得或阅读正文。没有对应版本就取消。")
             LazyColumn(Modifier.heightIn(max = 300.dp)) { items(books, key = { it.key }) { book ->
                 TextButton(onClick = { results = null; change(w, w.status, w.articleId, book) }) { Text(book.title + "\n" + book.author.ifBlank { "作者未注明" }) }
             } }
-        } }, confirmButton = { TextButton(onClick = { results = null }) { Text("取消") } }) }
-    linking?.let { w -> AlertDialog(onDismissRequest = { linking = null }, title = { Text("关联《${w.title}》") },
-        text = { Column {
+        }
+    } }
+    linking?.let { w -> GlassDialog(
+        onDismissRequest = { linking = null },
+        title = "关联《${w.title}》",
+        confirmLabel = "取消",
+        dismissLabel = null,
+        onConfirm = { linking = null },
+    ) {
+        Column {
             Text("请选择书架中对应的正文文件。只有你确认后才会标记已添加，不会推进阅读位置。")
             LazyColumn(Modifier.heightIn(max = 320.dp)) { items(articles, key = { it.id }) { a ->
                 TextButton(onClick = { linking = null; change(w, "added", a.id) }) { Text("关联《${a.title}》") }
             } }
-        } }, confirmButton = { TextButton(onClick = { linking = null }) { Text("取消") } }) }
+        }
+    } }
 }

@@ -14,7 +14,7 @@ class ToolKindsTest {
         assertEquals(ToolKind.Calendar, ToolKinds.of(ToolSpecs.deleteEvent.name))
         assertEquals(ToolKind.Alarm, ToolKinds.of(ToolSpecs.setAlarm.name))
         assertEquals(ToolKind.Timer, ToolKinds.of(ToolSpecs.setTimer.name))
-        assertEquals(ToolKind.Memory, ToolKinds.of(ToolSpecs.memory.name))
+        assertEquals(ToolKind.Memory, ToolKinds.of(ToolSpecs.recallWorld.name))
         assertEquals(ToolKind.Weather, ToolKinds.of(ToolSpecs.getWeather.name))
         assertEquals(ToolKind.Location, ToolKinds.of(ToolSpecs.getLocation.name))
     }

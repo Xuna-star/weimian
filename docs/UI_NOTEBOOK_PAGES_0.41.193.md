@@ -35,10 +35,10 @@
 
 签名证书 SHA-256：19017bc504cabc4a40b407dba4d1239edd9854cdb7ace2fb451e06f9a0bd95be。
 
-目录：C:/Users/777i/Documents/Codex/2026-10-05/ke/outputs/Cleos-notebook-pages。RELEASE.json、SOURCE-STAMPS.json、JVM-RESULTS.json、NATIVE-CHECKS.json、LOCAL-ACCEPTANCE.json、PRESERVATION-RESULTS.json 及截图记录验证结果。正式 APK 已在自有 AVD 读回匹配，尚未安装用户手机。
+目录：<本机证据目录>。RELEASE.json、SOURCE-STAMPS.json、JVM-RESULTS.json、NATIVE-CHECKS.json、LOCAL-ACCEPTANCE.json、PRESERVATION-RESULTS.json 及截图记录验证结果。正式 APK 已在自有 AVD 读回匹配，尚未安装用户手机。
 
 本轮没有调用 Antigravity / Gemini / Claude，不消耗额外模型额度。
 
 ## 后续手机安装
 
-用户随后提供 192.168.5.17:39225 并要求体验新版，撤回之前暂不连接手机的限制。已核对原设备身份、无编辑/活动任务、原签名及已验收 APK，按已有授权 install -r 更新至 0.41.193 / 270。首次安装时间保持 2026-09-23 10:52:18，安装 APK 读回与上述 SHA-256 匹配。没有代用户发消息、调用模型、开启权限或点按私人内容；手机实际观感由用户体验。证据：PHONE-READINESS.json、PHONE-INSTALL-RESULTS.json。
+用户随后提供 <局域网地址> 并要求体验新版，撤回之前暂不连接手机的限制。已核对原设备身份、无编辑/活动任务、原签名及已验收 APK，按已有授权 install -r 更新至 0.41.193 / 270。首次安装时间保持 2026-09-23 10:52:18，安装 APK 读回与上述 SHA-256 匹配。没有代用户发消息、调用模型、开启权限或点按私人内容；手机实际观感由用户体验。证据：PHONE-READINESS.json、PHONE-INSTALL-RESULTS.json。

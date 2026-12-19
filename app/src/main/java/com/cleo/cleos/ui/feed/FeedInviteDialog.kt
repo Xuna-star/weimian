@@ -3,12 +3,14 @@ package com.cleo.cleos.ui.feed
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -25,7 +27,7 @@ import com.cleo.cleos.ui.common.avatarLetter
 @Composable
 internal fun FeedInviteDialog(post: FeedPostEntity, companions: List<CompanionEntity>, currentId: Long?,
     userName: String, busy: Boolean, problem: String?, onCancel: () -> Unit,
-    onInvite: (Long, String?) -> Unit) {
+    onInvite: (Long, String?) -> Unit, shape: Shape = CircleShape) {
     val palette = LocalGlassPalette.current
     val comments = remember(post.comments) { FeedComments.decode(post.comments) }
     fun targets(id: Long) = buildList<String?> {
@@ -48,7 +50,7 @@ internal fun FeedInviteDialog(post: FeedPostEntity, companions: List<CompanionEn
                     eligible.forEach { ta ->
                         Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { selected = ta.id; replyTo = targets(ta.id).lastOrNull() }.padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Avatar(ta.avatar, ta.avatarEmoji ?: avatarLetter(ta.name, "TA"), 32.dp)
+                            Avatar(ta.avatar, ta.avatarEmoji ?: avatarLetter(ta.name, "TA"), 32.dp, shape = shape)
                             Text(ta.name.ifBlank { "TA" }, color = palette.content, modifier = Modifier.weight(1f))
                             RadioButton(selected == ta.id, null, enabled = !busy)
                         }

@@ -26,7 +26,9 @@ class SecretsTest {
         assertTrue(out.last().content.contains("日记 #42"))
         assertTrue(out.last().content.contains(message.content))
         assertFalse(message.content.contains("#42"))
-        assertTrue(out.last().content.contains("share_my_secret"))
+        // 日记工具现在来自外部库，名字不固定：这里只能指"本轮提供的日记工具"。
+        assertFalse(out.last().content.contains("share_my_secret"))
+        assertTrue(out.last().content.contains("本轮提供的日记工具"))
     }
 
     @Test

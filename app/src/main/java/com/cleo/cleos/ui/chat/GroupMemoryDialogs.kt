@@ -129,13 +129,11 @@ internal fun DeleteGroupMemoryDialog(note: GroupMemoryEntity, busy: Boolean, pro
     Dialog(onDismissRequest = { if (!busy) onDismiss() }) {
         GlassSurface(Modifier.fillMaxWidth(), style = palette.card, contentPadding = PaddingValues(20.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("删除这条群内记录？", color = palette.content, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                Text(note.title, color = palette.content)
-                Text("原来的聊天消息会保留，之后的回复不再读取这条小本本记录。", color = palette.contentSecondary, fontSize = 13.sp)
+                Text("删除这条？", color = palette.content, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 problem?.let { Text(it, color = palette.error, fontSize = 12.sp) }
                 Row(Modifier.align(Alignment.End)) {
                     TextButton(onDismiss, enabled = !busy) { Text("取消", color = palette.content) }
-                    TextButton(onDelete, enabled = !busy) { Text("删除记录", color = palette.error) }
+                    TextButton(onDelete, enabled = !busy) { Text("删除", color = palette.error) }
                 }
             }
         }

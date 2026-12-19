@@ -27,9 +27,13 @@ import com.cleo.cleos.ai.VoicePreset
 import com.cleo.cleos.data.AppSettings
 import com.cleo.cleos.data.McpServer
 import com.cleo.cleos.data.Companions
+import com.cleo.cleos.data.FEATURE_MODEL_MAX
 import com.cleo.cleos.data.GlassMode
 import com.cleo.cleos.data.ImportException
 import com.cleo.cleos.data.Pats
+import com.cleo.cleos.data.RecapRules
+import com.cleo.cleos.data.RecapSection
+import com.cleo.cleos.data.RecapTrigger
 import com.cleo.cleos.data.db.CompanionEntity
 import com.cleo.cleos.data.db.LaterEntity
 import com.cleo.cleos.data.db.LoreEntity
@@ -44,6 +48,8 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -76,6 +82,9 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     var spokenOn by mutableStateOf(false)
     var aiName by mutableStateOf("")
     var userName by mutableStateOf("")
+
+    /** 我的资料 as edited: the name above is part of it, the rest is this. */
+    var me by mutableStateOf(com.cleo.cleos.data.MeProfile())
 
     /** The TA's persona as saved, kept up to date: PersonaScreen writes it, never this. */
     var persona by mutableStateOf("")
@@ -114,6 +123,19 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     var habits by mutableStateOf<Habits?>(null)
         private set
     var historySize by mutableIntStateOf(40)
+    /** The 总结小节 the 前情提要 is folded by; none until the person writes them. */
+    var recapSections by mutableStateOf<List<RecapSection>>(emptyList())
+    /** One rule over all the sections: how the recap is written as a whole. */
+    var recapRule by mutableStateOf("")
+    /** How many rounds back a picture keeps going; 0 is only named, never attached. */
+    var pictureRounds by mutableIntStateOf(10)
+    /** 功能模型：总结与翻译各自用的模型名；留空跟随对话模型。 */
+    var recapModel by mutableStateOf("")
+    var translateModel by mutableStateOf("")
+    /** When the older messages are folded: a count of them, or their share of the model's window. */
+    var recapTrigger by mutableStateOf(RecapTrigger.COUNT)
+    var recapPercent by mutableIntStateOf(RecapTrigger.PERCENT_DEFAULT)
+    var contextWindow by mutableIntStateOf(RecapTrigger.WINDOW_DEFAULT)
     var weatherCity by mutableStateOf("")
     var voiceBaseUrl by mutableStateOf("")
     var voiceModel by mutableStateOf("")
@@ -175,6 +197,7 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     var speechVoice by mutableStateOf("")
     var elevenVoice by mutableStateOf("")
     var elevenModel by mutableStateOf("")
+    var breezeVoice by mutableStateOf("")
     var speechKeyInput by mutableStateOf("")
 
     /** Every voice the picked service has for this account, while the list of them is open. */
@@ -240,6 +263,109 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val mcpServers: StateFlow<List<McpServer>> = c.mcp.servers.all.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    // ---- 拍照片和生图 ----
+    var lookBusy by mutableStateOf(false)
+        private set
+    var lookError by mutableStateOf<String?>(null)
+    var imageTesting by mutableStateOf(false)
+        private set
+    var imageTestResult by mutableStateOf<String?>(null)
+    var imageKeyInput by mutableStateOf("")
+
+    /** Whether the address pictures are made at has a key of its own. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val hasImageKey: StateFlow<Boolean> = settings.map { it.imageBaseUrl.trim() }
+        .distinctUntilChanged()
+        .flatMapLatest { c.secrets.hasKey(it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setImageModel(model: String) {
+        viewModelScope.launch { c.settings.update { it.copy(imageModel = model.take(120)) } }
+    }
+
+    /** Left blank, pictures are made where the TA chats, with the TA's own key. */
+    fun setImageBaseUrl(url: String) {
+        viewModelScope.launch { c.settings.update { it.copy(imageBaseUrl = url.take(500)) } }
+    }
+
+    fun saveImageKey() {
+        val url = settings.value.imageBaseUrl.trim()
+        val key = imageKeyInput.trim()
+        if (url.isEmpty() || key.isEmpty()) return
+        viewModelScope.launch {
+            c.secrets.setKey(url, key)
+            imageKeyInput = ""
+        }
+    }
+
+    /** One more face-lock reference: [taId] null for the person's own face, or a TA's id. */
+    fun addLook(uri: Uri, taId: Long?) {
+        if (lookBusy) return
+        lookBusy = true
+        lookError = null
+        viewModelScope.launch {
+            try {
+                val stored = c.images.import(uri, maxEdge = 1024, prefix = "look-")
+                c.settings.update { s ->
+                    if (taId == null) {
+                        if (s.userLooks.size >= com.cleo.cleos.data.LOOKS_MAX) s else s.copy(userLooks = s.userLooks + stored.file)
+                    } else {
+                        val now = s.taLooks[taId.toString()].orEmpty()
+                        if (now.size >= com.cleo.cleos.data.LOOKS_MAX) s
+                        else s.copy(taLooks = s.taLooks + (taId.toString() to (now + stored.file)))
+                    }
+                }
+                // Not taken because the limit was reached meanwhile: its file goes again.
+                dropLook(stored.file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lookError = e.message ?: "这张图没能用上，换一张试试"
+            } finally {
+                lookBusy = false
+            }
+        }
+    }
+
+    fun removeLook(file: String, taId: Long?) {
+        viewModelScope.launch {
+            c.settings.update { s ->
+                if (taId == null) s.copy(userLooks = s.userLooks - file)
+                else s.copy(taLooks = s.taLooks + (taId.toString() to (s.taLooks[taId.toString()].orEmpty() - file)))
+            }
+            dropLook(file)
+        }
+    }
+
+    /** A reference's file is deleted once no face, here or of any TA, holds it. */
+    private suspend fun dropLook(file: String) {
+        val s = c.settings.current()
+        if (file !in s.userLooks && s.taLooks.values.none { file in it }) c.images.delete(listOf(file))
+    }
+
+    /** Makes one small picture with no face in it: it says whether the model and the key work. */
+    fun testImageGen() {
+        if (imageTesting) return
+        imageTesting = true
+        imageTestResult = null
+        viewModelScope.launch {
+            try {
+                imageTestResult = c.photoMaker.probe(c.settings.current(), companionId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                c.toolDiagnostics.record("event=photo_generate_test_failed failed=true reason=${(e.cause ?: e).javaClass.simpleName}")
+                imageTestResult = "测试没通过：" + when (e) {
+                    is com.cleo.cleos.ai.ToolFailure -> e.note
+                    is com.cleo.cleos.ai.PhotoServiceFail -> e.message
+                    else -> "网络没连上，或服务没有回答"
+                }
+            } finally {
+                imageTesting = false
+            }
+        }
+    }
+
     /** Every TA: the one being edited is shown with its picture, and another can be picked. */
     val companions: StateFlow<List<CompanionEntity>> = c.companions.all.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -255,7 +381,16 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
             val s = c.settings.current()
             load(c.companions.current())
             userName = s.userName
+            me = s.me
             historySize = s.historySize
+            recapSections = s.recapSections
+            recapRule = s.recapRule
+            recapModel = s.recapModel
+            translateModel = s.translateModel
+            pictureRounds = s.pictureRounds
+            recapTrigger = s.recapTrigger
+            recapPercent = s.recapPercent
+            contextWindow = s.contextWindow
             weatherCity = s.weatherCity
             voiceBaseUrl = s.voiceBaseUrl
             voiceModel = s.voiceModel
@@ -267,6 +402,7 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
             speechVoice = s.speechVoice
             elevenVoice = s.elevenVoice
             elevenModel = s.elevenModel
+            breezeVoice = s.breezeVoice
             loaded = true
             watch()
         }
@@ -277,8 +413,8 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
         snapshotFlow {
             listOf(
                 spokenOn,
-                aiName, userName, historySize, weatherCity, voiceBaseUrl, voiceModel,
-                voiceService, speechVoices.toMap(), minimaxGlobal, speechBaseUrl, speechModel, speechVoice, elevenVoice, elevenModel,
+                aiName, userName, me, historySize, recapSections, weatherCity, voiceBaseUrl, voiceModel,
+                voiceService, speechVoices.toMap(), minimaxGlobal, speechBaseUrl, speechModel, speechVoice, elevenVoice, elevenModel, breezeVoice,
             )
         }
             .drop(1)
@@ -323,7 +459,16 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
         val heardOn = spokenOn
         val name = aiName.trim()
         val user = userName.trim()
+        val profile = com.cleo.cleos.data.MeProfile.normalized(me)
         val history = historySize
+        val sections = recapSections
+        val rule = recapRule.take(RecapRules.RULE_MAX)
+        val pictures = pictureRounds.coerceIn(0, 40)
+        val recapM = recapModel.trim().take(FEATURE_MODEL_MAX)
+        val translateM = translateModel.trim().take(FEATURE_MODEL_MAX)
+        val trigger = recapTrigger
+        val percent = recapPercent
+        val window = contextWindow
         val city = weatherCity.trim()
         val voiceUrl = voiceBaseUrl.trim()
         val voiceM = voiceModel.trim()
@@ -333,7 +478,7 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
         }
         val speech = speechSettings()
         c.settings.update {
-            speech(it.copy(userName = user, historySize = history, weatherCity = city, voiceBaseUrl = voiceUrl, voiceModel = voiceM))
+            speech(it.copy(userName = user, me = profile, historySize = history, recapSections = sections, recapRule = rule, recapModel = recapM, translateModel = translateM, pictureRounds = pictures, recapTrigger = trigger, recapPercent = percent, contextWindow = window, weatherCity = city, voiceBaseUrl = voiceUrl, voiceModel = voiceM))
         }
     }
 
@@ -362,6 +507,35 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
         c.appScope.launch { c.companions.setAvatar(id, null, emoji = null) }
     }
 
+    /**
+     * 我的默认头像：the one every TA shows unless it has a copy of its own.
+     *
+     * The expected file is read first, because the check-in [Companions.setDefaultUserAvatar]
+     * guards against a picture picked on a page that has since been overtaken. If it fails, the
+     * picture just saved is dropped rather than left under images/ for nobody.
+     */
+    fun setMyAvatar(picture: Bitmap) {
+        c.appScope.launch {
+            val expected = c.settings.current().userAvatar
+            val file = c.images.save(picture, prefix = "avatar-")
+            try {
+                c.companions.setDefaultUserAvatar(expected, file)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                c.companions.discardAvatar(file)
+            }
+        }
+    }
+
+    /** Back to the first letter of the name, for every TA that has no picture of its own. */
+    fun clearMyAvatar() {
+        c.appScope.launch {
+            val expected = c.settings.current().userAvatar
+            runCatching { c.companions.setDefaultUserAvatar(expected, null) }
+        }
+    }
+
     fun setChatTextSize(size: Int) {
         viewModelScope.launch { c.settings.update { it.copy(chatTextSize = size) } }
     }
@@ -370,8 +544,78 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
         viewModelScope.launch { c.settings.update { it.copy(chatAvatars = on) } }
     }
 
+    /** 未眠包：细雨页是否出现在底栏。 */
+    fun setSereinTabVisible(on: Boolean) {
+        viewModelScope.launch { c.settings.update { it.copy(sereinTabVisible = on) } }
+    }
+
     fun setAvatarEachMessage(on: Boolean) {
         viewModelScope.launch { c.settings.update { it.copy(avatarEachMessage = on) } }
+    }
+
+    fun setAvatarSquare(on: Boolean) {
+        viewModelScope.launch { c.settings.update { it.copy(avatarSquare = on) } }
+    }
+
+    fun setAvatarCorner(dp: Int) {
+        viewModelScope.launch { c.settings.update { it.copy(avatarCorner = dp.coerceIn(0, 16)) } }
+    }
+
+    /** 头像框: whose frame is being picked, and how the last try went. */
+    var frameBusy by mutableStateOf(false)
+        private set
+    var frameError by mutableStateOf<String?>(null)
+        private set
+
+    /** Stores the picked picture as my frame; the whole picture is kept, transparency and all. */
+    fun setUserFrame(uri: Uri, onSaved: (String) -> Unit = {}) = storeFrame(uri, null, onSaved)
+
+    /** The same for one TA. */
+    fun setTaFrame(id: Long, uri: Uri, onSaved: (String) -> Unit = {}) = storeFrame(uri, id, onSaved)
+
+    private fun storeFrame(uri: Uri, taId: Long?, onSaved: (String) -> Unit) {
+        viewModelScope.launch {
+            frameBusy = true
+            frameError = null
+            try {
+                val old = if (taId == null) settings.value.userAvatarFrame else settings.value.taAvatarFrames[taId.toString()]
+                val stored = c.images.import(uri, maxEdge = 1024, prefix = "frame-")
+                c.settings.update { s ->
+                    if (taId == null) s.copy(userAvatarFrame = stored.file)
+                    else s.copy(taAvatarFrames = s.taAvatarFrames + (taId.toString() to stored.file))
+                }
+                if (old != null && old != stored.file) c.images.delete(listOf(old))
+                // Keep a default fit so recalibrating starts from what's on screen now.
+                if (settings.value.avatarFrameFits[stored.file] == null) {
+                    c.settings.update { s -> s.copy(avatarFrameFits = s.avatarFrameFits + (stored.file to com.cleo.cleos.data.AvatarFrameFit.Default)) }
+                }
+                onSaved(stored.file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                frameError = e.message ?: "这张图没能用上，换一张试试"
+            } finally {
+                frameBusy = false
+            }
+        }
+    }
+
+    /** Persist a frame's calibration from the 校准页. */
+    fun saveFrameFit(frameFile: String, fit: com.cleo.cleos.data.AvatarFrameFit) {
+        viewModelScope.launch {
+            c.settings.update { s -> s.copy(avatarFrameFits = s.avatarFrameFits + (frameFile to fit.normalized())) }
+        }
+    }
+
+    fun clearFrame(taId: Long?) {
+        viewModelScope.launch {
+            val old = if (taId == null) settings.value.userAvatarFrame else settings.value.taAvatarFrames[taId.toString()]
+            c.settings.update { s ->
+                if (taId == null) s.copy(userAvatarFrame = null)
+                else s.copy(taAvatarFrames = s.taAvatarFrames - taId.toString())
+            }
+            if (old != null) c.images.delete(listOf(old))
+        }
     }
 
     /** 拍一拍: the verb, what follows the TA's name, and the buzz — what the chat's dialog edits too. */
@@ -418,6 +662,7 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
         val voice = speechVoice.trim()
         val eVoice = elevenVoice.trim()
         val eModel = elevenModel.trim()
+        val bVoice = breezeVoice.trim()
         return {
             it.copy(
                 speechEngine = engine,
@@ -428,6 +673,7 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
                 speechVoice = voice,
                 elevenVoice = eVoice,
                 elevenModel = eModel,
+                breezeVoice = bVoice,
             )
         }
     }
@@ -439,9 +685,10 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
         listProblem = null
     }
 
-    /** The voice [service] speaks in: ElevenLabs' and the hand-filled service's are fields of their own. */
+    /** The voice [service] speaks in: ElevenLabs', Breeze's and the hand-filled service's are fields of their own. */
     fun voiceOf(service: VoiceService): String = when (service) {
         VoiceService.ElevenLabs -> elevenVoice
+        VoiceService.Breeze -> breezeVoice
         VoiceService.Other -> speechVoice
         else -> speechVoices[service.key] ?: Speech.builtIn(service).first().id
     }
@@ -449,6 +696,7 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     fun pickVoice(service: VoiceService, id: String) {
         when (service) {
             VoiceService.ElevenLabs -> elevenVoice = id
+            VoiceService.Breeze -> breezeVoice = id
             VoiceService.Other -> speechVoice = id
             else -> speechVoices[service.key] = id
         }
@@ -910,6 +1158,16 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
         viewModelScope.launch { c.settings.update { it.copy(earVoice = on) } }
     }
 
+    /** Promote ongoing call / reply notifications to the system island (Android 16 Live Updates). */
+    fun setIslandEnabled(on: Boolean) {
+        viewModelScope.launch { c.settings.update { it.copy(islandEnabled = on) } }
+    }
+
+    /** Whether "正在回复" itself is promoted as well; off keeps the shade's normal glass card. */
+    fun setReplyIslandEnabled(on: Boolean) {
+        viewModelScope.launch { c.settings.update { it.copy(replyIslandEnabled = on) } }
+    }
+
     fun setExpandVoiceText(on: Boolean) {
         viewModelScope.launch { c.settings.update { it.copy(expandVoiceText = on) } }
     }
@@ -927,6 +1185,17 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     }
     fun setShowTokenUsage(on: Boolean) {
         viewModelScope.launch { c.settings.update { it.copy(showTokenUsage = on) } }
+    }
+
+    /** Global: the model decides how to split, or the app cuts a finished reply at punctuation. */
+    fun setSplitMode(value: String) {
+        val mode = com.cleo.cleos.data.SplitMode.of(value)
+        viewModelScope.launch { c.settings.update { it.copy(splitMode = mode) } }
+    }
+
+    /** The one extra header sent beside Authorization on chat requests; blank sends none. */
+    fun setCustomHeader(name: String, value: String) {
+        viewModelScope.launch { c.settings.update { it.copy(customHeaderName = name.trim(), customHeaderValue = value.trim()) } }
     }
 
     var backupBusy by mutableStateOf(false)

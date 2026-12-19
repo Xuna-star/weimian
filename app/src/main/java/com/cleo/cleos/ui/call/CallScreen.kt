@@ -1,6 +1,11 @@
 package com.cleo.cleos.ui.call
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -19,7 +24,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import com.cleo.cleos.ui.common.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -42,9 +50,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cleo.cleos.CallBubbleService
 import com.cleo.cleos.ai.CallPhase
 import com.cleo.cleos.ai.CallState
 import com.cleo.cleos.data.CallRecords
+import com.cleo.cleos.glass.GlassIconButton
 import com.cleo.cleos.glass.LocalGlassPalette
 import com.cleo.cleos.ui.common.Avatar
 import com.cleo.cleos.ui.common.appContainer
@@ -56,9 +66,12 @@ import kotlinx.coroutines.delay
  * long the call has gone on, and what is being said as words under it, for when the voice isn't
  * clear. An explicit button cuts the TA off; back asks before hanging up. The screen stays on: a call
  * on speaker is looked at.
+ *
+ * [onMinimize] closes this page for a call made small: it keeps going, shown as its picture under
+ * a glass lens over other apps ([CallBubbleService]), until the person taps that to come back.
  */
 @Composable
-fun CallScreen(onMinimizeGroup: () -> Unit) {
+fun CallScreen(onMinimizeGroup: () -> Unit, onMinimize: () -> Unit) {
     val c = appContainer()
     val groupCall by c.groupCalls.state.collectAsStateWithLifecycle()
     if (groupCall != null) { GroupCallScreen(onMinimizeGroup); return }
@@ -67,6 +80,17 @@ fun CallScreen(onMinimizeGroup: () -> Unit) {
     val level by c.calls.level.collectAsStateWithLifecycle()
     val palette = LocalGlassPalette.current
     var askHangUp by remember { mutableStateOf(false) }
+    var askOverlay by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    fun makeSmall() {
+        c.minimizeCall()
+        CallBubbleService.start(context)
+        onMinimize()
+    }
+    // Back from the system's overlay-permission page: go small now if it was allowed.
+    val overlaySettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (Settings.canDrawOverlays(context)) makeSmall()
+    }
     var draft by rememberSaveable(st.session) { mutableStateOf("") }
     val keyboard = LocalSoftwareKeyboardController.current
     fun closeTyping() {
@@ -97,6 +121,15 @@ fun CallScreen(onMinimizeGroup: () -> Unit) {
     CallPage(
         captions = captions,
         overlay = { wallpaper ->
+            if (!ended) {
+                GlassIconButton(
+                    Icons.Rounded.PictureInPictureAlt, "缩小通话",
+                    { if (Settings.canDrawOverlays(context)) makeSmall() else askOverlay = true },
+                    wallpaper,
+                    Modifier.align(Alignment.TopStart).statusBarsPadding().padding(top = 8.dp, start = 14.dp),
+                    style = palette.topBar, size = 44.dp,
+                )
+            }
             if (!ended && st.answeredAt != null) {
                 CallTranslationButton(captions, wallpaper,
                     Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 8.dp, end = 14.dp))
@@ -174,6 +207,24 @@ fun CallScreen(onMinimizeGroup: () -> Unit) {
                 }) { Text("挂断", color = palette.error) }
             },
             dismissButton = { TextButton(onClick = { askHangUp = false }) { Text("继续打") } },
+        )
+    }
+    if (askOverlay) {
+        AlertDialog(
+            onDismissRequest = { askOverlay = false },
+            title = { Text("允许显示在其他应用上层？") },
+            text = {
+                Text("缩小的通话要浮在别的应用上面，需要系统里的这一项权限，只在把通话缩小时用到。小窗点一下回到通话、长按挂断，拖动过的位置会记住。", color = palette.contentSecondary)
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askOverlay = false
+                    overlaySettings.launch(
+                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")),
+                    )
+                }) { Text("去设置") }
+            },
+            dismissButton = { TextButton(onClick = { askOverlay = false }) { Text("先不") } },
         )
     }
 }

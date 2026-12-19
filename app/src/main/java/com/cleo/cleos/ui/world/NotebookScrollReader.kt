@@ -1,5 +1,7 @@
 package com.cleo.cleos.ui.world
 
+import com.cleo.cleos.ui.common.GlassMenu
+import com.cleo.cleos.ui.common.GlassMenuRow
 import com.cleo.cleos.ui.common.tabBarScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -76,14 +78,14 @@ internal fun NotebookScrollReader(
                 }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreHoriz, "篇目操作", tint = p.contentSecondary) }
-                    DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                        active.writing?.let { writing -> DropdownMenuItem(text = { Text(if (serialTitle == null) "归入连载" else "整理这本连载") }, onClick = { menu = false; onOrganize(writing) }) }
-                        if (active.question.isNotBlank()) DropdownMenuItem(text = { Text("继续查阅") }, onClick = { menu = false; onLookup(active.question) })
-                        if (active.writing == null) DropdownMenuItem(text = { Text(if (active.look != null) "回到图文见闻" else "回到来源") }, enabled = active.source != null, onClick = {
+                    GlassMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        active.writing?.let { writing -> GlassMenuRow(if (serialTitle == null) "归入连载" else "整理这本连载") { menu = false; onOrganize(writing) } }
+                        if (active.question.isNotBlank()) GlassMenuRow("继续查阅") { menu = false; onLookup(active.question) }
+                        if (active.writing == null) GlassMenuRow(if (active.look != null) "回到图文见闻" else "回到来源", enabled = active.source != null) {
                             menu = false
                             if (active.look != null) onJournal(active.article) else active.note?.let { onSource(it.articleId, it.quoteStart ?: it.fromOffset) }
-                        })
-                        DropdownMenuItem(text = { Text("删除这篇", color = p.error) }, onClick = { menu = false; onDelete(active) })
+                        }
+                        GlassMenuRow("删除这篇", danger = true) { menu = false; onDelete(active) }
                     }
                 }
             }

@@ -1,5 +1,6 @@
 package com.cleo.cleos.ui.world
 
+import com.cleo.cleos.ui.common.GlassDialog
 import com.cleo.cleos.ui.common.TabScrollColumn
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -97,7 +98,7 @@ private fun WorldShelf(
                     Text("${books.size} 份读物", color = p.contentSecondary, fontSize = 12.sp)
                 }
                 Text("让 TA 自己挑一份，也决定这次读多长，接着上次的地方读。", color = p.contentSecondary, fontSize = 14.sp, lineHeight = 23.sp)
-                Text("阅读会把标题、正文片段、相关想读理由和这本书的旧笔记发送给这位 TA 的模型。开启「记忆」时也会带上少量相关读书记忆。今日已用 $used / ${WorldReading.DAILY} 次，失败或停止退回次数。", color = p.contentSecondary, fontSize = 12.sp, lineHeight = 20.sp)
+                Text("阅读会把标题、正文片段、相关想读理由和这本书的旧笔记发送给这位 TA 的模型。今日已用 $used / ${WorldReading.DAILY} 次，失败或停止退回次数。", color = p.contentSecondary, fontSize = 12.sp, lineHeight = 20.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GlassButton(onClick = {
                         ta?.id?.let { if (busy) c.world.cancel(it) else c.world.start(it) }
@@ -306,8 +307,14 @@ internal fun WorldArticlePage(article: WorldArticleEntity?, ta: CompanionEntity?
             }
         }
     }
-    if (showContents) AlertDialog(onDismissRequest = { showContents = false }, title = { Text("阅读目录") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (showContents) GlassDialog(
+        onDismissRequest = { showContents = false },
+        title = "阅读目录",
+        confirmLabel = "关闭",
+        dismissLabel = null,
+        onConfirm = { showContents = false },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("按分段开头预览跳转，书内目录仍保留在正文中。")
             LazyColumn(Modifier.heightIn(max = 360.dp)) { items(sections, key = { it.from }) { section ->
                 TextButton(onClick = { pendingOffset = section.from; showContents = false }, modifier = Modifier.fillMaxWidth()) {
@@ -317,11 +324,16 @@ internal fun WorldArticlePage(article: WorldArticleEntity?, ta: CompanionEntity?
                     }
                 }
             } }
-        } }, confirmButton = { TextButton(onClick = { showContents = false }) { Text("关闭") } })
-    if (confirm && article != null) AlertDialog(onDismissRequest = { confirm = false }, title = { Text(if (outside) "移除这条见闻？" else "移出这份读物？") },
-        text = { Text(if (outside) "摘要、配图和关联的随手本笔记会一起删除，无法恢复。" else "读物、阅读位置、书签、整理信息和关联的随手本笔记会一起删除，无法恢复。") },
-        confirmButton = { TextButton(onClick = { confirm = false; scope.launch { c.world.deleteArticle(article.companionId, article.id); onDeleted() } }) { Text("删除", color = p.error) } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } })
+        }
+    }
+    if (confirm && article != null) GlassDialog(
+        onDismissRequest = { confirm = false },
+        title = if (outside) "移除这条见闻？" else "移出这份读物？",
+        message = if (outside) "摘要、配图和关联的随手本笔记会一起删除，无法恢复。" else "读物、阅读位置、书签、整理信息和关联的随手本笔记会一起删除，无法恢复。",
+        confirmLabel = "删除",
+        danger = true,
+        onConfirm = { confirm = false; scope.launch { c.world.deleteArticle(article.companionId, article.id); onDeleted() } },
+    )
 }
 
 internal fun worldPadding(top: Dp, bottom: Dp) = PaddingValues(start = 20.dp, end = 20.dp, top = top + 22.dp, bottom = bottom + 24.dp)

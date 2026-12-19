@@ -1,5 +1,6 @@
 package com.cleo.cleos.ui.world
 
+import com.cleo.cleos.ui.common.GlassDialog
 import com.cleo.cleos.ui.common.SlidingCapsuleTabs
 import com.cleo.cleos.ui.common.systemMotionEnabled
 
@@ -226,19 +227,46 @@ internal fun WorldNotebook(writings: List<WorldWritingEntity>, writingOptions: B
             if (navigation.selectedId.value == ta.id) { navigation.notebookEntry.value = ""; navigation.notebookBook.value = id; onQuery(""); onFilter("all"); positionRevision++ }
         }, onDismiss = { navigation.notebookSerialEditor.value = null }) }
     }
-    deletingWriting?.let { w -> AlertDialog(onDismissRequest = { deletingWriting = null }, title = { Text("删除这篇随笔？") }, text = { Text(w.title.ifBlank { "这段随笔" } + "将从当前 TA 的随手本移除，阅读笔记、原文和照片保留。") },
-        confirmButton = { TextButton(onClick = { deletingWriting = null; val target = ta; if (target != null) scope.launch {
-            try { c.world.deleteWriting(target.id, target.createdAt, w); anchors.forget("writing:${w.id}"); error = null }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { error = "随笔或角色已经变化，请重新打开后再试。" }
-        } }) { Text("删除", color = p.error) } }, dismissButton = { TextButton(onClick = { deletingWriting = null }) { Text("取消") } }) }
-    deleting?.let { n -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text("删除这条笔记？") }, text = { Text("原文章和阅读位置会保留。") },
-        confirmButton = { TextButton(onClick = { deleting = null; scope.launch { c.world.deleteNote(n.companionId, n.id); anchors.forget("note:${n.id}") } }) { Text("删除", color = p.error) } },
-        dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } }) }
-    deletingLook?.let { n -> AlertDialog(onDismissRequest = { deletingLook = null }, title = { Text("删除这条看图记录？") }, text = { Text("这次看图的感想、问题和确认一起删除，原配图和摘要保留。") },
-        confirmButton = { TextButton(onClick = { deletingLook = null; scope.launch {
-            try { ta?.let { c.world.deletePictureLook(it.id, it.createdAt, n) }; anchors.forget("look:${n.id}"); error = null }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { error = "记录或角色已经变化，请重新打开后操作" }
-        } }) { Text("删除", color = p.error) } }, dismissButton = { TextButton(onClick = { deletingLook = null }) { Text("取消") } }) }
+    deletingWriting?.let { w -> GlassDialog(
+        onDismissRequest = { deletingWriting = null },
+        title = "删除这篇随笔？",
+        message = w.title.ifBlank { "这段随笔" } + "将从当前 TA 的随手本移除，阅读笔记、原文和照片保留。",
+        confirmLabel = "删除",
+        danger = true,
+        onConfirm = {
+            deletingWriting = null
+            val target = ta
+            if (target != null) scope.launch {
+                try { c.world.deleteWriting(target.id, target.createdAt, w); anchors.forget("writing:${w.id}"); error = null }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { error = "随笔或角色已经变化，请重新打开后再试。" }
+            }
+        },
+    ) }
+    deleting?.let { n -> GlassDialog(
+        onDismissRequest = { deleting = null },
+        title = "删除这条笔记？",
+        message = "原文章和阅读位置会保留。",
+        confirmLabel = "删除",
+        danger = true,
+        onConfirm = {
+            deleting = null
+            scope.launch { c.world.deleteNote(n.companionId, n.id); anchors.forget("note:${n.id}") }
+        },
+    ) }
+    deletingLook?.let { n -> GlassDialog(
+        onDismissRequest = { deletingLook = null },
+        title = "删除这条看图记录？",
+        message = "这次看图的感想、问题和确认一起删除，原配图和摘要保留。",
+        confirmLabel = "删除",
+        danger = true,
+        onConfirm = {
+            deletingLook = null
+            scope.launch {
+                try { ta?.let { c.world.deletePictureLook(it.id, it.createdAt, n) }; anchors.forget("look:${n.id}"); error = null }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { error = "记录或角色已经变化，请重新打开后操作" }
+            }
+        },
+    ) }
 }

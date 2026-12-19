@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import com.cleo.cleos.ai.ApiEndpoint
 import com.cleo.cleos.ai.CallCaption
 import com.cleo.cleos.ai.MessageTranslator
+import com.cleo.cleos.data.FeatureModel
 import com.cleo.cleos.data.MessageTranslationRules
 import com.cleo.cleos.glass.Backdrop
 import com.cleo.cleos.glass.GlassIconButton
@@ -121,6 +122,8 @@ internal fun rememberCallCaptions(
     LaunchedEffect(session, request, ended) {
         if (request == null || ended) return@LaunchedEffect
         val translator = MessageTranslator(container.chatClient)
+        // 字幕也走 功能模型 里填的翻译模型：通话中逐句翻，用贵模型最费钱。
+        val picked = container.settings.current().translateModel
         var nextId = request.firstLine
         try {
             while (true) {
@@ -138,7 +141,7 @@ internal fun rememberCallCaptions(
                     val secret = container.secrets.key(model.baseUrl)
                     check(!secret.isNullOrBlank())
                     val result = withTimeoutOrNull(20_000) {
-                        translator.translate(ApiEndpoint(model.baseUrl, secret, model.model), line.text, request.language)
+                        translator.translate(ApiEndpoint(model.baseUrl, secret, FeatureModel.pick(picked, model.model)), line.text, request.language)
                     }
                     checkNotNull(result)
                     ui.translations[key] = result

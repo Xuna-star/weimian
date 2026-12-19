@@ -9,7 +9,8 @@ import com.cleo.cleos.data.WorldTopicSearch
 
 /** Keep the world's destination through activity recreation, independently of loading the TA flows. */
 internal class WorldNavigationModel(handle: SavedStateHandle) : ViewModel() {
-    private val pagePositions = listOf("shelf", "wishes", "bookmarks", "notebook", "album").associateWith {
+    // Every page that keeps a scroll position must be named here; pageScroll throws on an unknown name.
+    private val pagePositions = listOf("shelf", "wishes", "bookmarks", "notebook", "album", "album-shelves").associateWith {
         WorldSavedValue(handle, "page:$it:index", 0) to WorldSavedValue(handle, "page:$it:offset", 0)
     }
     fun pageScroll(page: String): Pair<Int, Int> = pagePositions.getValue(page).let { it.first.value to it.second.value }

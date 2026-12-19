@@ -24,7 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material3.AlertDialog
+import com.cleo.cleos.ui.common.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -286,8 +286,7 @@ private fun LegacyLetterScreen(id: Long, onBack: () -> Unit) {
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("删除这封信？") },
-            text = { Text("删了找不回来。") },
+            title = { Text("删除这条？") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false

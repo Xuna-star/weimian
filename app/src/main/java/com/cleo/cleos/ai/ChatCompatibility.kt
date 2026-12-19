@@ -19,6 +19,35 @@ internal object ChatCompatibility {
 
     private fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
 
+    /**
+     * Whether a refusal names nothing: only that it refused.
+     *
+     * The two relays in front of Claude word it this way ("Kiro declined this request",
+     * "the upstream rejected the request, check the configured provider supports the submitted
+     * inputs"), and both are worth answering with a smaller request. A message that says what
+     * is wrong — no such model, too many tokens, no such field — is not this.
+     */
+    private val NAMES_NOTHING = Regex(
+        "declined|upstream rejected|invalid request\\b|bad request\\b|参数错误|参数非法|不合法的请求|无效的请求",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * Troubles that have a name, written in the same breath as "invalid request": a model that
+     * does not exist, a key that does not work, a history too long to send. Asking again with
+     * less of the shape fixes none of them, and costs the person another wait to find out.
+     */
+    private val NAMED = Regex(
+        "model[^.]{0,20}?(?:not|no)[^.]{0,12}(?:exist|found)|no such model|model_not_found|" +
+            "context (?:length|window)|too many tokens|maximum context|prompt is too long|" +
+            "api[ _-]?key|unauthori[sz]ed|insufficient|余额|额度",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** A refusal that could be about anything: "declined", with no field and no reason. */
+    fun namesNothing(body: String): Boolean =
+        NAMES_NOTHING.containsMatchIn(body) && !NAMED.containsMatchIn(body)
+
     fun rejectedFeature(body: String): RequestFeature? {
         val e = error(body) ?: return null
         val message = e.text("message").lowercase()
@@ -69,7 +98,12 @@ internal object ChatCompatibility {
                 .count { (it as? JsonObject)?.text("type") == "image_url" }
         }
         val names = tools.orEmpty().mapNotNull { ((it as? JsonObject)?.get("function") as? JsonObject)?.text("name") }
-        val assistants = (body["messages"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.filter { it.text("role") == "assistant" }
+        val rows = (body["messages"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        // Whether the request carries a tool turn at all: the difference that matters when a
+        // relay declines a whole request and names nothing.
+        val toolMsgs = rows.count { it.text("role") == "tool" }
+        val calls = rows.sumOf { ((it["tool_calls"] as? JsonArray)?.size ?: 0) }
+        val assistants = rows.filter { it.text("role") == "assistant" }
         val absent = assistants.mapIndexedNotNull { i, m -> i.takeIf { "reasoning_content" !in m } }
         val thinking = (body["thinking"] as? JsonObject)?.text("type").orEmpty().ifEmpty { "omitted" }
         val e = errorBody?.let(::error)
@@ -86,9 +120,13 @@ internal object ChatCompatibility {
             status == null -> "request"
             else -> "other_http_error"
         }
-        return "model=${safe(body.text("model"))} thinking=$thinking imageParts=$imageParts toolsPresent=${tools != null} tools=${tools?.size ?: 0} " +
+        // How long a reply was allowed to be. A number, never content — and the one field that
+        // explains a reply cut mid-sentence without an error to point at.
+        val room = (body["max_tokens"] as? JsonPrimitive)?.contentOrNull ?: "unstated"
+        return "model=${safe(body.text("model"))} room=$room thinking=$thinking imageParts=$imageParts toolsPresent=${tools != null} tools=${tools?.size ?: 0} " +
             "send_message=${"send_message" in names} mcp=${names.count { it.startsWith("mcp_") }} " +
             "names=${names.take(40).joinToString(",") { safe(it) }} assistants=${assistants.size} " +
+            "toolMsgs=$toolMsgs calls=$calls " +
             "reasoningAbsent=${absent.take(40).joinToString(",")} status=${status ?: "pending"} category=$category " +
             "rejectedTool=$rejectedName type=${errorLabel(e?.text("type").orEmpty())} code=${errorLabel(e?.text("code").orEmpty())} " +
             "param=${e?.text("param")?.takeIf { it.matches(Regex("(?:messages|tools|thinking|reasoning_effort|model|max_tokens)(?:\\[\\d+\\]|\\.[a-z_]+)*")) } ?: "redacted_or_absent"}"

@@ -21,6 +21,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.cleo.cleos.ui.common.GlassDialog
 import com.cleo.cleos.data.*
 import com.cleo.cleos.data.db.CompanionEntity
 import com.cleo.cleos.glass.LocalGlassPalette
@@ -91,20 +92,43 @@ internal fun AlbumGalleryPanel(ta: CompanionEntity, savedCount: Int) {
                 android.net.Uri.parse("package:${context.packageName}")))
         }) { Text("打开系统权限设置") }
     }
-    if (explain) AlertDialog(onDismissRequest = { explain = false }, title = { Text("选择可看的手机图集") },
-        text = { Text("系统照片权限可能覆盖多个图集；Cleos 只按你接下来为这位 TA 选择的图集读取。你也可以在系统弹窗中只允许部分照片。\n\n先读取图集名称与照片日期，不会批量上传。自主翻看开启后，TA 选中时才保存并发送这一张照片。只支持系统提供的本地图集，云端或私密图集可能不会显示。", modifier = Modifier.verticalScroll(rememberScrollState())) },
-        confirmButton = { TextButton(onClick = { explain = false; if (repo.media.access() == GalleryAccess.None) request() else load() }) { Text("继续选择") } },
-        dismissButton = { TextButton(onClick = { explain = false }) { Text("取消") } })
-    albums?.let { rows -> AlertDialog(onDismissRequest = { albums = null }, title = { Text("为${ta.name.ifBlank { "TA" }}选择图集") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (explain) GlassDialog(
+        onDismissRequest = { explain = false },
+        title = "选择可看的手机图集",
+        message = "系统照片权限可能覆盖多个图集；Cleos 只按你接下来为这位 TA 选择的图集读取。你也可以在系统弹窗中只允许部分照片。\n\n先读取图集名称与照片日期，不会批量上传。自主翻看开启后，TA 选中时才保存并发送这一张照片。只支持系统提供的本地图集，云端或私密图集可能不会显示。",
+        confirmLabel = "继续选择",
+        onConfirm = { explain = false; if (repo.media.access() == GalleryAccess.None) request() else load() },
+    )
+    albums?.let { rows -> GlassDialog(
+        onDismissRequest = { albums = null },
+        title = "为${ta.name.ifBlank { "TA" }}选择图集",
+        confirmLabel = "取消",
+        onConfirm = { albums = null },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (access == GalleryAccess.All) "系统已允许访问照片；这位 TA 只使用你选择的图集。" else "仅显示系统已授权的照片，不包含图集中其他照片。", fontSize = 13.sp)
-            LazyColumn(Modifier.heightIn(max = 360.dp)) { items(rows, key = { "${it.volume}/${it.bucket}" }) { row ->
+            LazyColumn(Modifier.heightIn(max = 320.dp)) { items(rows, key = { "${it.volume}/${it.bucket}" }) { row ->
                 TextButton(onClick = { selected = row; future = false; albums = null }, modifier = Modifier.fillMaxWidth()) { Text("${row.name} · ${row.count} 张") }
             } }
             TextButton(onClick = { albums = null; request() }) { Text("调整照片权限") }
-        } }, confirmButton = { TextButton(onClick = { albums = null }) { Text("取消") } }) }
-    selected?.let { album -> AlertDialog(onDismissRequest = { selected = null }, title = { Text("关联「${album.name}」") },
-        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        }
+    } }
+    selected?.let { album -> GlassDialog(
+        onDismissRequest = { selected = null },
+        title = "关联「${album.name}」",
+        confirmLabel = "确认关联",
+        onConfirm = {
+            val includeFuture = future; selected = null
+            scope.launch {
+                busy = true; error = ""
+                try { repo.bind(ta, album, includeFuture) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { error = "关联未完成。请确认图集不为空且不超过一万张，并检查照片权限后重新选择。" }
+                finally { busy = false }
+            }
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("只对${ta.name.ifBlank { "TA" }}生效。默认只使用关联时系统允许访问的照片。照片或权限变化后会重新核对。", fontSize = 14.sp)
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text("包含以后新增的照片", modifier = Modifier.weight(1f), fontSize = 14.sp)
@@ -113,16 +137,20 @@ internal fun AlbumGalleryPanel(ta: CompanionEntity, savedCount: Int) {
             }
             if (access != GalleryAccess.All) Text("仅授权部分照片时不能自动包含新照片；以后可以重新选择授权范围。", fontSize = 12.sp)
             Text("已有的自主翻看开关继续生效。若已开启，后续可能把选中的照片发送给这位 TA 当前的模型接口；相册最多保存 ${WorldAlbumData.MAX_PHOTOS} 张，满后提示整理。", fontSize = 12.sp)
-        } }, confirmButton = { TextButton(onClick = { val includeFuture = future; selected = null; scope.launch {
-            busy = true; error = ""
-            try { repo.bind(ta, album, includeFuture) }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { error = "关联未完成。请确认图集不为空且不超过一万张，并检查照片权限后重新选择。" }
-            finally { busy = false }
-        } }) { Text("确认关联") } }, dismissButton = { TextButton(onClick = { selected = null }) { Text("取消") } }) }
-    if (removing) AlertDialog(onDismissRequest = { removing = false }, title = { Text("解除手机图集关联？") },
-        text = { Text("停止后续读取与当前自主翻看。已保存在 Cleos 的照片和感想保留，关联照片不会再自动翻看，仍可手动邀请重看。手机原照片不会删除。") },
-        confirmButton = { TextButton(onClick = { removing = false; scope.launch {
-            try { repo.unlink(ta) } catch (e: CancellationException) { throw e } catch (_: Exception) { error = "解除未完成，请重试。" }
-        } }) { Text("解除关联") } }, dismissButton = { TextButton(onClick = { removing = false }) { Text("取消") } })
+        }
+    } }
+    if (removing) GlassDialog(
+        onDismissRequest = { removing = false },
+        title = "解除手机图集关联？",
+        message = "停止后续读取与当前自主翻看。已保存在 Cleos 的照片和感想保留，关联照片不会再自动翻看，仍可手动邀请重看。手机原照片不会删除。",
+        confirmLabel = "解除关联",
+        onConfirm = {
+            removing = false
+            scope.launch {
+                try { repo.unlink(ta) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { error = "解除未完成，请重试。" }
+            }
+        },
+    )
 }

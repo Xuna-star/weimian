@@ -61,6 +61,7 @@ object TaVoices {
             null -> s
             VoiceService.Other -> s.copy(speechVoice = voice)
             VoiceService.ElevenLabs -> s.copy(elevenVoice = voice)
+            VoiceService.Breeze -> s.copy(breezeVoice = voice)
             else -> s.copy(speechVoices = s.speechVoices + (service.key to voice))
         }
     }

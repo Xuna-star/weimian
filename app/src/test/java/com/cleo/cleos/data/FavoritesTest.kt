@@ -25,10 +25,22 @@ class FavoritesTest {
     }
 
     @Test fun toolResultsSecretCardsAndThinkingAreNotCollected() {
-        for (role in listOf("tool", "note", "request", "call", "pat")) assertFalse(FavoriteContent.eligible(message(1, role)))
+        for (role in listOf("note", "request", "call", "pat")) assertFalse(FavoriteContent.eligible(message(1, role)))
+        // A tool run with nothing to look at is a step, not a message.
+        assertFalse(FavoriteContent.eligible(message(1, "tool")))
         assertFalse(FavoriteContent.eligible(message(1, "assistant", "").copy(thought = "private")))
         assertFalse(FavoriteContent.eligible(message(1).copy(note = "给 TA 看")))
         assertTrue(FavoriteContent.eligible(message(1, "assistant").copy(error = "停止了")))
+    }
+
+    @Test fun aPictureBroughtByAToolIsKeptAsItsOwnLineAndPicture() {
+        val drawn = message(1, "tool", text = "Cleos 已在聊天里展示这张生成的图片（一张竖图）。这是按描述生成的图。")
+            .copy(note = "生成了一张照片", images = MessageImages.encode(listOf(MessageImage("drawn.jpg", 1024, 1536))))
+        assertTrue(FavoriteContent.eligible(drawn))
+        val parts = FavoriteContent.select(listOf(drawn), setOf(1), "我", "云")
+        assertEquals(listOf("生成了一张照片"), parts.map { it.text })
+        assertEquals(listOf("云"), parts.map { it.name })
+        assertEquals(listOf("drawn.jpg"), FavoriteContent.files(parts))
     }
 
     @Test fun voiceWithoutTranscriptionCanBeKeptAndRoundTripsWithItsDuration() {

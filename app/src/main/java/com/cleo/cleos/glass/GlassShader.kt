@@ -164,23 +164,64 @@ half4 main(float2 coord) {
         n = outwardNormal(p, halfSize, max(r, rim));
     }
 
-    float2 offset = n * (bend * refraction);
+    // 边缘一圈不再向远处取样。
+    //
+    // 折射在最外一两个 dp 最强（bend 在这里最大），这意味着整圈轮廓的像素取的是**卡外**
+    // 一整个 refraction 距离上的同一条带子：壁纸上那里有什么，边缘就被画成什么——一条
+    // 横贯卡边的整齐细线，看着像画坏了而不是玻璃。弹窗还多一层麻烦：它的窗口只比卡片
+    // 大几 dp，取样点落在窗口外，拿回来的是被截断的内容，反预乘之后色偏被放大成一条
+    // 饱和的暖线。
+    //
+    // 所以把偏移从轮廓往内松开：最外 2~3dp 基本取正下方的东西（和卡片内部连续，不可能
+    // 出现色差线），到 2~3dp 处恢复全额折射，玻璃的弯折该有的还在。
+    //
+    // 只对不透明的内容型玻璃（tint 大于 0.5 的卡片、弹窗）这么做。顶栏、圆按钮、tab
+    // 透镜那类淡玻璃本来就靠边缘把背景扭进来立住形状，松开边缘会把它们的样子改掉。
+    float solid = smoothstep(0.5, 0.62, tint.a);
+    float grip = mix(1.0, smoothstep(0.0, max(rimWidth * 2.0, 2.0), depth), solid);
+    float2 offset = n * (bend * refraction) * grip;
     float2 base = origin + halfSize + p / zoom;
 
     float4 c = sampleAt(base + offset);
+    // 取回来的可能是空的。弹窗（下拉菜单）的窗口只比卡片大几 dp，而这里要往外取一整个
+    // refraction 那么远，落在窗口外；层在窗口处被裁掉，回来的 alpha 接近 0，颜色接近
+    // 黑——按 tint 混完就是围着卡片的一圈灰边。这种点退回正后方的取样：玻璃的边显示
+    // 的就是它自己下面那点东西，和卡面连续。
+    if (c.a < 0.5) c = sampleAt(base);
     if (dispersion > 0.0) {
-        float2 spread = offset * dispersion;
-        c.r = sampleAt(base + offset - spread).r;
-        c.b = sampleAt(base + offset + spread).b;
+        // Splitting the channels pays off over a dark wallpaper, where the shifted samples
+        // carry a rainbow edge. Over a light one — and most of the built-in papers are pale
+        // cream or pink — it only leaves a line of dirty yellow along the rim: red and green
+        // both land on the warm background a couple of dp away, blue lands somewhere else.
+        // The brighter the background, the less colour there is to split and the more the
+        // mismatch shows, so the spread closes up with background luma: dark keeps the
+        // rainbow, light is nearly free of it.
+        float bgLuma = dot(c.rgb / max(c.a, 0.001), float3(0.2126, 0.7152, 0.0722));
+        float keep = 1.0 - 0.92 * smoothstep(0.32, 0.68, bgLuma);
+        float2 spread = offset * dispersion * keep;
+        float4 cr = sampleAt(base + offset - spread);
+        float4 cb = sampleAt(base + offset + spread);
+        if (cr.a >= 0.5) c.r = cr.r;
+        if (cb.a >= 0.5) c.b = cb.b;
     }
 
     float a = c.a;
-    float3 rgb = a > 0.0 ? c.rgb / a : float3(0.0);
+    // 除以一个下限而不是 a 本身。层被窗口或屏幕边缘裁到时，最外面那圈像素回来的是
+    // 半透明的残值；直接除会把一层几乎看不见的暖色放大成饱和的橙，边缘于是出现一条
+    // 彩线。颜色用下限、合成仍用真实 alpha，这种像素最多显得淡一点，不会变色。
+    float3 rgb = a > 0.001 ? clamp(c.rgb / max(a, 0.35), 0.0, 1.0) : float3(0.0);
 
     float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
     rgb = clamp(mix(float3(luma), rgb, saturation) + lift, 0.0, 1.0);
-    rgb = mix(rgb, tint.rgb, tint.a);
-    a = mix(a, 1.0, tint.a);
+
+    // 封边：轮廓一圈把 tint 加实，玻璃的边因此是一道干净的白，而不是一条背景色的过渡。
+    // 只用在不透明的内容型玻璃上（卡片、弹窗）：chrome 和透镜的 tint 太淡，靠透明度
+    // 撑着，加实会变成一圈白边。
+    float seal = (1.0 - smoothstep(0.0, max(rimWidth * 2.0, 2.0), depth))
+        * smoothstep(0.5, 0.62, tint.a);
+    float tintA = mix(tint.a, 1.0, seal);
+    rgb = mix(rgb, tint.rgb, tintA);
+    a = mix(a, 1.0, tintA);
 
     float facing = dot(n, light);
     float lit = pow(max(facing, 0.0), 1.5) + 0.55 * pow(max(-facing, 0.0), 1.5);

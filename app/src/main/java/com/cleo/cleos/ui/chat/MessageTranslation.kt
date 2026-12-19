@@ -3,8 +3,6 @@ package com.cleo.cleos.ui.chat
 import android.content.ClipData
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -18,9 +16,28 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cleo.cleos.data.*
 import com.cleo.cleos.glass.*
 import com.cleo.cleos.ui.common.appContainer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.cleo.cleos.ui.common.AlertDialog
 
 internal class TranslationUi(val key: TranslationKey, val stamp: String, val open: MutableState<Boolean>)
+
+/**
+ * Open the language dialog after the long-press panel has left the screen.
+ *
+ * The panel is a [androidx.compose.ui.window.Popup] in its own window. Opening a Dialog while
+ * that window is being torn down in the same frame makes the two windows contend for the same
+ * decor view on some devices, and the process goes away instead of showing the dialog. The
+ * delay is one frame, long enough for the popup's disposal to finish and short enough to feel
+ * immediate.
+ */
+internal fun TranslationUi.openAfterMenu(scope: CoroutineScope) {
+    scope.launch {
+        delay(80)
+        open.value = true
+    }
+}
 
 @Composable
 internal fun rememberTranslationUi(key: TranslationKey, stamp: String?): TranslationUi? {
@@ -63,21 +80,23 @@ internal fun MessageTranslation(ui: TranslationUi?) {
                 task?.error?.takeIf(String::isNotBlank)?.let { error ->
                     Text(error, color = p.error, fontSize = 12.sp, lineHeight = 19.sp)
                     Text("重试翻译", color = p.contentSecondary, fontSize = 11.sp, lineHeight = 16.sp,
-                        modifier = Modifier.combinedClickable(onClick = { picking = language; ui.open.value = true }, onLongClick = { picking = language; ui.open.value = true }).padding(vertical = 2.dp))
+                        modifier = Modifier.combinedClickable(onClick = { picking = language; ui.openAfterMenu(scope) }, onLongClick = { picking = language; ui.openAfterMenu(scope) }).padding(vertical = 2.dp))
                 }
             }
             MessageActionMenu(menu, { menu = false }, buildList {
                 if (cached != null) {
                     add(MessageMenuAction("复制译文") { scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("translation", cached.text))) } })
                     add(MessageMenuAction(if (expanded) "收起译文" else "展开译文") { expanded = !expanded })
-                    if (task?.busy != true) add(MessageMenuAction("其他语言") { picking = language; ui.open.value = true })
+                    if (task?.busy != true) add(MessageMenuAction("其他语言") { picking = language; ui.openAfterMenu(scope) })
                 }
             }, reactions = null, onReact = {})
         }
     }
     if (ui.open.value) AlertDialog(onDismissRequest = { ui.open.value = false }, title = { Text("翻译这条消息") },
-        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("只把这条消息的文字发给对应 TA 当前配置的模型，可能产生接口用量。不会发送其他聊天、图片或声音。译文只在本机显示，不加入 TA 的上下文或记忆。",
+        // GlassAlert already makes its body scrollable. A second, unbounded verticalScroll here
+        // is measured with infinite height inside that body and throws on measurement.
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("只把这条消息的文字发给对应 TA 当前配置的模型，可能产生接口用量。不会发送其他聊天、图片或声音。译文只在本机显示，不加入 TA 的上下文。",
                 fontSize = 12.sp, lineHeight = 19.sp)
             MessageTranslationRules.languages.forEach { (code, name) ->
                 TextButton({ picking = code }, modifier = Modifier.fillMaxWidth()) {
@@ -85,8 +104,10 @@ internal fun MessageTranslation(ui: TranslationUi?) {
                 }
             }
             Text("同一条消息、同一语言已有译文时直接显示，不重复请求。译文是本地缓存，不随备份迁移。", fontSize = 11.sp, lineHeight = 17.sp)
-        } }, confirmButton = { TextButton({
+        }         }, confirmButton = { TextButton({
             language = picking; restored = true; expanded = true; ui.open.value = false
-            c.translations.request(ui.key, ui.stamp, language)
+            // The row can be dropped while this dialog is up (the message is edited, deleted, or
+            // scrolled out of the loaded window). No request is started for a row that is gone.
+            if (ui.key.id > 0) runCatching { c.translations.request(ui.key, ui.stamp, language) }
         }, enabled = task?.busy != true) { Text("翻译") } }, dismissButton = { TextButton({ ui.open.value = false }) { Text("取消") } })
 }

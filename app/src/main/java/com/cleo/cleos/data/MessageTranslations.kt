@@ -12,7 +12,9 @@ import java.util.UUID
 /** One active translation per message; stale, edited, deleted, restored or reconfigured sources cannot save. */
 class MessageTranslations(private val db: AppDatabase, private val keyFor: suspend (String) -> String?,
     private val keyRevision: suspend (String) -> String, private val translator: MessageTranslator,
-    private val scope: CoroutineScope, private val privateBusy: (Long) -> Boolean = { false }) {
+    private val scope: CoroutineScope, private val privateBusy: (Long) -> Boolean = { false },
+    /** 功能模型里填的翻译模型；空字符串表示跟随这位 TA 的对话模型（见 [FeatureModel]）。 */
+    private val featureModel: suspend () -> String = { "" }) {
     data class Task(val token: String, val language: String, val sourceStamp: String, val busy: Boolean = true, val error: String = "")
     private data class Source(val key: TranslationKey, val stamp: String, val text: String, val ta: CompanionEntity)
     private val lock = Any(); private var paused = false; private var epoch = 0L
@@ -59,7 +61,7 @@ class MessageTranslations(private val db: AppDatabase, private val keyFor: suspe
                         val revision = keyRevision(ta.apiBaseUrl)
                         val secret = keyFor(ta.apiBaseUrl)?.takeIf { it.isNotBlank() } ?: error("请先配置这位 TA 的 API Key")
                         check(keyRevision(ta.apiBaseUrl) == revision) { "模型密钥已变化，请重试" }
-                        val translated = translator.translate(ApiEndpoint(ta.apiBaseUrl, secret, ta.apiModel), original.text, language)
+                        val translated = translator.translate(ApiEndpoint(ta.apiBaseUrl, secret, FeatureModel.pick(featureModel(), ta.apiModel)), original.text, language)
                         currentCoroutineContext().ensureActive()
                         check(keyRevision(ta.apiBaseUrl) == revision) { "模型密钥已变化，未保存旧结果" }
                         db.withTransaction {

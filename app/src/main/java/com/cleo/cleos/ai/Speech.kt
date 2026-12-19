@@ -36,6 +36,7 @@ enum class VoiceService(val key: String, val label: String) {
     MiniMax("minimax", "MiniMax"),
     Mossland("mossland", "Mossland"),
     ElevenLabs("elevenlabs", "ElevenLabs"),
+    Breeze("breeze", "Breeze"),
     OpenAI("openai", "OpenAI"),
     Other("api", "其他接口"),
     ;
@@ -70,6 +71,10 @@ object Speech {
     const val MOSSLAND_MODEL = "moss-tts-1.5-flash"
     const val ELEVENLABS_BASE = "https://api.elevenlabs.io/v1"
     const val ELEVENLABS_MODEL = "eleven_multilingual_v2"
+
+    /** Breeze (BreezeBlue) speaks with the same xi-api-key header and /text-to-speech/{voice} shape as ElevenLabs. */
+    const val BREEZE_BASE = "https://api.breeze.blue/v1"
+    const val BREEZE_MODEL = "breeze-tts-2"
 
     /** MiniMax's two sites; a key from one doesn't work on the other. The mainland's moved here from api.minimaxi.com. */
     const val MINIMAX_CN = "https://api.minimax.cn"
@@ -122,7 +127,7 @@ object Speech {
         VoiceService.MiniMax -> miniMaxVoices
         VoiceService.Mossland -> mosslandVoices
         VoiceService.OpenAI -> openAiVoices
-        VoiceService.ElevenLabs, VoiceService.Other -> emptyList()
+        VoiceService.ElevenLabs, VoiceService.Breeze, VoiceService.Other -> emptyList()
     }
 
     /** What the settings screen plays to try a voice. */
@@ -184,9 +189,10 @@ object Speech {
 
     fun service(s: AppSettings): VoiceService? = VoiceService.of(s.speechEngine)
 
-    /** The voice picked for [service], or its first. ElevenLabs' and the hand-filled one's are their own fields. */
+    /** The voice picked for [service], or its first. ElevenLabs', Breeze's and the hand-filled one's are their own fields. */
     fun voice(s: AppSettings, service: VoiceService): String = when (service) {
         VoiceService.ElevenLabs -> s.elevenVoice.trim()
+        VoiceService.Breeze -> s.breezeVoice.trim()
         VoiceService.Other -> s.speechVoice.trim()
         else -> s.speechVoices[service.key]?.trim()?.takeIf { it.isNotEmpty() } ?: builtIn(service).first().id
     }
@@ -197,6 +203,7 @@ object Speech {
         VoiceService.MiniMax -> if (s.minimaxGlobal) MINIMAX_GLOBAL else MINIMAX_CN
         VoiceService.Mossland -> MOSSLAND_BASE
         VoiceService.ElevenLabs -> ELEVENLABS_BASE
+        VoiceService.Breeze -> BREEZE_BASE
         VoiceService.OpenAI -> OPENAI_BASE
         VoiceService.Other -> s.speechBaseUrl.trim()
     }
@@ -206,6 +213,7 @@ object Speech {
         null -> false
         VoiceService.Other -> s.speechBaseUrl.isNotBlank() && s.speechModel.isNotBlank()
         VoiceService.ElevenLabs -> s.elevenVoice.isNotBlank()
+        VoiceService.Breeze -> s.breezeVoice.isNotBlank()
         else -> true
     }
 
@@ -263,6 +271,15 @@ object Speech {
             put("stability", 0.5)
             put("similarity_boost", 0.75)
         }
+    }.toString()
+
+    /**
+     * Breeze's /v1/text-to-speech/{voice_id}. The same envelope ElevenLabs set, but Breeze's model
+     * and its own voice setting; instructions are left out so the voice follows no hidden direction.
+     */
+    fun breezeBody(model: String, text: String): String = buildJsonObject {
+        put("text", text)
+        put("model_id", model.trim().ifEmpty { BREEZE_MODEL })
     }.toString()
 
     /** MiniMax's /v1/t2a_v2, as its own CLI and MCP server send it: the audio comes back hex in JSON. */
@@ -350,6 +367,9 @@ object Speech {
         }
     }
 
+    /** Breeze's /v1/voices: the same {voices:[{voice_id,name}]} shape ElevenLabs answers with. */
+    fun breezeVoiceList(body: String): List<VoiceOption> = elevenLabsVoiceList(body)
+
     /** A file extension for an audio type. */
     fun extension(mime: String?): String = when (mime?.substringBefore(';')?.trim()?.lowercase()) {
         "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave" -> "wav"
@@ -424,12 +444,19 @@ class Speaker(
      * phone call plays it and lets it go. Throws [SpeechException].
      */
     suspend fun sound(s: AppSettings, text: String): Pair<ByteArray, String?> {
-        val words = text.trim().take(Speech.MAX_CHARS)
-        if (words.isEmpty()) throw SpeechException("没有要说的话")
         val service = Speech.service(s) ?: throw SpeechException("还没选 TA 的声音：在设置「TA 的声音」里选一个")
-        val key = secrets.key(Speech.keyAddress(s, service))?.takeIf { it.isNotBlank() }
-            ?: throw SpeechException("${service.label}还没填 Key")
+        // A line cut at the limit can end inside a marker: the half one is dropped, not spoken.
+        // ElevenLabs acts on tone tags and Breeze on its audio-event words, so both keep their
+        // markers; every other voice would say them out loud, so they are stripped before sending.
+        val trimmed = text.trim().take(Speech.MAX_CHARS)
+        val words = if (SpeechTags.supported(s)) SpeechTags.trimOpen(trimmed) else SpeechTags.strip(trimmed)
+        if (words.isEmpty()) throw SpeechException("没有要说的话")
         val voice = Speech.voice(s, service)
+        // A voice may carry a key of its own (one provider, several keys); otherwise the service's
+        // shared key. This is what lets one account's quota be split across voices.
+        val key = (secrets.voiceKey(service.key, voice)
+            ?: secrets.key(Speech.keyAddress(s, service)))?.takeIf { it.isNotBlank() }
+            ?: throw SpeechException("${service.label}还没填 Key")
         val (bytes, mime) = when (service) {
             VoiceService.SiliconFlow -> openAi(Speech.SILICONFLOW_BASE, key, Speech.openAiBody(Speech.SILICONFLOW_MODEL, voice, words))
             VoiceService.OpenAI -> openAi(Speech.OPENAI_BASE, key, Speech.openAiBody(Speech.OPENAI_MODEL, voice, words))
@@ -452,6 +479,14 @@ class Speaker(
                     .post(Speech.elevenLabsBody(s.elevenModel, words).toRequestBody(JSON))
                     .build(),
             )
+            VoiceService.Breeze -> fetch(
+                Request.Builder()
+                    .url("${Speech.BREEZE_BASE}/text-to-speech/$voice")
+                    .header("xi-api-key", key)
+                    .header("Accept", "audio/mpeg")
+                    .post(Speech.breezeBody(Speech.BREEZE_MODEL, words).toRequestBody(JSON))
+                    .build(),
+            )
             VoiceService.MiniMax -> {
                 val body = text(
                     Request.Builder()
@@ -472,7 +507,8 @@ class Speaker(
      * public ones and the account's own, ElevenLabs' on the account. Empty for those that list none.
      */
     suspend fun voices(s: AppSettings, service: VoiceService): List<VoiceOption> {
-        val key = secrets.key(Speech.keyAddress(s, service))?.takeIf { it.isNotBlank() }
+        val key = (secrets.key(Speech.keyAddress(s, service))
+            ?: secrets.voiceKey(service.key, Speech.voice(s, service)))?.takeIf { it.isNotBlank() }
             ?: throw SpeechException("先填 ${service.label} 的 Key，才能列出音色")
         return when (service) {
             VoiceService.MiniMax -> Speech.miniMaxVoiceList(
@@ -489,6 +525,9 @@ class Speaker(
             )
             VoiceService.ElevenLabs -> Speech.elevenLabsVoiceList(
                 text(Request.Builder().url("${Speech.ELEVENLABS_BASE}/voices").header("xi-api-key", key).build()),
+            )
+            VoiceService.Breeze -> Speech.breezeVoiceList(
+                text(Request.Builder().url("${Speech.BREEZE_BASE}/voices").header("xi-api-key", key).build()),
             )
             else -> emptyList()
         }

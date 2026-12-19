@@ -198,7 +198,16 @@ object Mcp {
     }
 
     /** A tools/call result as text for the model: its text parts, what the others are, an error marked as one. */
-    fun text(result: JsonObject): String {
+    fun text(result: JsonObject): String = textOf(result, RESULT_MAX)
+
+    /**
+     * The same text, uncut. For screens that show a whole document to the person (the memory
+     * panel reads long diaries and window shadows), where a silent 6000-character cut would
+     * look like the library lost the rest of the entry.
+     */
+    fun textFull(result: JsonObject): String = textOf(result, Int.MAX_VALUE)
+
+    private fun textOf(result: JsonObject, max: Int): String {
         val parts = (result["content"] as? JsonArray).orEmpty().mapNotNull { part ->
             val o = part as? JsonObject ?: return@mapNotNull null
             fun str(key: String) = (o[key] as? JsonPrimitive)?.contentOrNull
@@ -213,7 +222,7 @@ object Mcp {
         }
         var text = parts.joinToString("\n").ifBlank { result["structuredContent"]?.toString().orEmpty() }.ifBlank { "（没有内容）" }
         if ((result["isError"] as? JsonPrimitive)?.booleanOrNull == true) text = "出错了：$text"
-        return if (text.length > RESULT_MAX) text.take(RESULT_MAX) + "\n……（太长，后面省略了）" else text
+        return if (text.length > max) text.take(max) + "\n……（太长，后面省略了）" else text
     }
 
     /** A call's arguments as the person reads them before allowing it: "name：value", one a line. */
@@ -417,6 +426,18 @@ class McpHub(
             .onFailure { if (it is CancellationException) throw it; listed(server, 0, true, cache = false) }
 
     suspend fun call(server: McpServer, tool: McpTool, arguments: JsonObject): String = Mcp.text(callRaw(server, tool, arguments))
+
+    /**
+     * Call a tool by its service-side name, for callers that already know the name (the memory
+     * panel drives Serein's fixed tool set) and don't need discovery or the chat's argument checks.
+     * The result is the service text; an `isError` answer is marked the same way as [call].
+     */
+    suspend fun callByName(server: McpServer, name: String, arguments: JsonObject): String =
+        Mcp.text(client.callToolRaw(server, name, arguments))
+
+    /** The same call, uncut: for screens that show a whole document rather than feed a model. */
+    suspend fun callByNameFull(server: McpServer, name: String, arguments: JsonObject): String =
+        Mcp.textFull(client.callToolRaw(server, name, arguments))
 
     suspend fun callRaw(server: McpServer, tool: McpTool, arguments: JsonObject): JsonObject {
         val name = com.cleo.cleos.diagnostics.ToolDiagnosticStore.label(tool.fnName)

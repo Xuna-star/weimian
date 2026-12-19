@@ -29,11 +29,14 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.unit.sp
+import com.cleo.cleos.data.MessageTranslationRules
 import com.cleo.cleos.glass.GlassShape
 import com.cleo.cleos.glass.GlassSurface
 import com.cleo.cleos.glass.LocalGlassPalette
 import com.cleo.cleos.ui.common.ThinkingHeartbeat
+import com.cleo.cleos.ui.common.appContainer
 
 /** One folded piece of glass for everything done on the way to a reply. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -123,6 +126,7 @@ internal fun ActivityCard(
                                 SelectionContainer {
                                     Text(event.text.trim(), color = palette.contentSecondary, fontSize = 13.sp, lineHeight = 19.sp)
                                 }
+                                event.messageId?.takeIf { it > 0 }?.let { ThoughtTranslationRow(it, event.text) }
                             }
                             is ChatActivity.Tool -> {
                                 val bad = ToolRuns.failed(event.message.note.orEmpty())
@@ -158,4 +162,65 @@ private fun ActivityDot(running: Boolean) {
         value
     } else 0.45f
     Box(Modifier.size(4.dp).alpha(opacity).background(palette.contentSecondary, CircleShape))
+}
+
+
+/**
+ * The thinking in the other tongue. Folded like the thought above it: one small line says what
+ * this is and takes the whole width as the target. Only the thinking is translated — never the
+ * reply, and nothing here is written into the chat or the memory.
+ */
+@Composable
+private fun ThoughtTranslationRow(messageId: Long, source: String) {
+    val c = appContainer()
+    val palette = LocalGlassPalette.current
+    val saved by remember(messageId) { c.thoughtTranslations.observe(messageId) }
+        .collectAsStateWithLifecycle(initialValue = null)
+    val states by c.thoughtTranslations.states.collectAsStateWithLifecycle()
+    val task = states[messageId]
+    val stamp = remember(source) { c.thoughtTranslations.stamp(source) }
+    val fresh = saved?.takeIf { it.sourceStamp == stamp }
+    var open by rememberSaveable(messageId) { mutableStateOf(true) }
+    val busy = task?.busy == true
+    val problem = task?.error?.takeIf { it.isNotBlank() }
+
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        if (fresh != null && open) {
+            SelectionContainer {
+                Text(fresh.text, color = palette.contentSecondary.copy(alpha = 0.9f), fontSize = 13.sp, lineHeight = 19.sp,
+                    modifier = Modifier.padding(start = 10.dp))
+            }
+        }
+        val label = when {
+            busy -> "正在翻译思考…"
+            problem != null -> "换一种译法 · $problem"
+            fresh != null -> "译文 · ${MessageTranslationRules.languages[fresh.language]}　${if (open) "收起" else "展开"}"
+            else -> "翻译思考"
+        }
+        Text(
+            label,
+            color = if (problem != null) palette.error else palette.accentContent,
+            fontSize = 11.sp,
+            lineHeight = 16.sp,
+            modifier = Modifier
+                .widthIn(min = 28.dp)
+                .combinedClickable(
+                    interactionSource = null, indication = null, role = Role.Button,
+                    enabled = !busy,
+                    onClickLabel = when {
+                        fresh != null -> if (open) "收起译文" else "展开译文"
+                        problem != null -> "重试翻译"
+                        else -> "翻译这段思考"
+                    },
+                    onClick = {
+                        when {
+                            fresh != null -> open = !open
+                            problem != null -> { c.thoughtTranslations.clearError(messageId); c.thoughtTranslations.request(messageId, source) }
+                            else -> c.thoughtTranslations.request(messageId, source)
+                        }
+                    },
+                )
+                .padding(vertical = 2.dp),
+        )
+    }
 }

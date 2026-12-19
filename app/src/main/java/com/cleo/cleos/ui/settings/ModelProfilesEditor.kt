@@ -21,6 +21,7 @@ import com.cleo.cleos.data.ModelProfileRules
 import com.cleo.cleos.glass.LocalGlassPalette
 import com.cleo.cleos.glass.GlassSurface
 import com.cleo.cleos.glass.GlassShape
+import com.cleo.cleos.ui.common.AlertDialog
 
 @Composable
 internal fun ModelProfilesEditor(fields: EndpointFields) {

@@ -1,5 +1,6 @@
 package com.cleo.cleos.ui.world
 
+import com.cleo.cleos.ui.common.GlassDialog
 import com.cleo.cleos.ui.common.SlidingCapsuleTabs
 import com.cleo.cleos.ui.common.systemMotionEnabled
 
@@ -125,14 +126,24 @@ internal fun WorldJourneys(ta: CompanionEntity?, articles: List<WorldArticleEnti
             }
         }
     }
-    deleting?.let { expected -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text("移除这份专题？") },
-        text = { Text("《${expected.title}》的分组和顺序将被移除。原始见闻、配图、阅读进度和笔记会保留。") },
-        confirmButton = { TextButton(onClick = {
-            deleting = null; val owner = ta ?: return@TextButton
-            scope.launch { try { c.world.deleteJourneyTopic(owner.id, owner.createdAt, revision, expected) }
-                catch (e: CancellationException) { throw e }
-                catch (e: Exception) { error = e.message ?: "专题未移除，请重新打开后核对" } }
-        }) { Text("移除", color = p.error) } }, dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } }) }
+    deleting?.let { expected ->
+        GlassDialog(
+            onDismissRequest = { deleting = null },
+            title = "移除这份专题？",
+            message = "《${expected.title}》的分组和顺序将被移除。原始见闻、配图、阅读进度和笔记会保留。",
+            confirmLabel = "移除",
+            danger = true,
+            onConfirm = {
+                deleting = null
+                val owner = ta ?: return@GlassDialog
+                scope.launch {
+                    try { c.world.deleteJourneyTopic(owner.id, owner.createdAt, revision, expected) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { error = e.message ?: "专题未移除，请重新打开后核对" }
+                }
+            },
+        )
+    }
 }
 
 @Composable

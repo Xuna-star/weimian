@@ -29,6 +29,7 @@ internal fun MessageStyleSection(vm: SettingsViewModel) {
         Text("仅对这位 TA 的私聊文字生效，选择后自动保存。你当轮明确说「完整说」「别分条」或「分开发」，TA 会优先按这次要求表达。", color = p.contentSecondary, fontSize = 12.sp, lineHeight = 19.sp)
         Text("这是表达偏好，实际发送仍取决于模型。连贯长文会尽量保持完整，App 不按字数或换行强拆，也不会因此多请求一次模型。语音回复、通话和群聊沿用原方式。", color = p.contentSecondary, fontSize = 12.sp, lineHeight = 19.sp)
         if (ToolGroup.Messages !in settings.tools) Text("分条发送能力目前关闭；可到「能做的事 → 分条消息与表情回应」开启。当前仍可正常发送完整文字。", color = p.contentSecondary, fontSize = 12.sp, lineHeight = 19.sp)
+        if (settings.splitMode == com.cleo.cleos.data.SplitMode.Punctuation) Text("当前全局用的是「标点分段」：App 会在回复写完后按句末标点切成几条气泡；此时消息发送偏好不生效，切回「模型决定」后恢复。", color = p.contentSecondary, fontSize = 12.sp, lineHeight = 19.sp)
         if (vm.messageStyleSaving) Text("正在保存…", color = p.contentSecondary, fontSize = 12.sp)
         vm.messageStyleError?.let { Text(it, color = p.error, fontSize = 12.sp) }
     }

@@ -7,7 +7,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,9 +20,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import com.cleo.cleos.data.MessageReactions
 import com.cleo.cleos.glass.LocalGlassPalette
 import com.cleo.cleos.glass.GlassShape
@@ -34,12 +41,17 @@ internal data class MessageMenuAction(val label: String, val run: () -> Unit)
 @Composable
 internal fun MessageActionMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MessageMenuAction>,
     reactions: Set<String>?, onReact: (String) -> Unit) {
+    if (!expanded) return
     val palette = LocalGlassPalette.current
     var more by remember(expanded) { mutableStateOf(false) }
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, modifier = Modifier.width(272.dp),
-        containerColor = Color.Transparent, tonalElevation = 0.dp, shadowElevation = 0.dp,
-        shape = RoundedCornerShape(20.dp)) {
-        GlassSurface(Modifier.fillMaxWidth(), shape = GlassShape.Rounded(20.dp),
+    val margin = with(LocalDensity.current) { 12.dp.roundToPx() }
+    val place = remember(margin) { MessageMenuPosition(margin) }
+    // Drawn in a bare Popup rather than DropdownMenu: the M3 menu wraps its content in a second
+    // container with 8dp above and below, which showed through as two pale strips over and under
+    // the glass — very visible on a short menu like a sticker's four actions.
+    Popup(onDismissRequest = onDismiss, popupPositionProvider = place,
+        properties = PopupProperties(focusable = true)) {
+        GlassSurface(Modifier.width(272.dp), shape = GlassShape.Rounded(20.dp),
             contentPadding = PaddingValues(8.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 if (reactions != null) Row(Modifier.fillMaxWidth().padding(bottom = 3.dp)) {
@@ -105,5 +117,32 @@ internal fun MessageActionMenu(expanded: Boolean, onDismiss: () -> Unit, actions
                 }
             }
         }
+    }
+}
+
+/**
+ * Under the message it belongs to, flipped above when the list has no room left, and kept off the
+ * screen edges. Same idea as the menu DropdownMenu used to place, without its extra container.
+ */
+private class MessageMenuPosition(private val margin: Int) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val maxX = (windowSize.width - popupContentSize.width - margin).coerceAtLeast(margin)
+        val x = when (layoutDirection) {
+            LayoutDirection.Rtl -> (anchorBounds.right - popupContentSize.width).coerceIn(margin, maxX)
+            else -> anchorBounds.left.coerceIn(margin, maxX)
+        }
+        val gap = (margin / 3).coerceAtLeast(1)
+        val below = anchorBounds.bottom + gap
+        val y = if (below + popupContentSize.height + margin <= windowSize.height) {
+            below
+        } else {
+            (anchorBounds.top - popupContentSize.height - gap).coerceAtLeast(margin)
+        }
+        return IntOffset(x, y)
     }
 }

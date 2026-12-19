@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cleo.cleos.ui.common.GlassMenu
+import com.cleo.cleos.ui.common.GlassMenuRow
 import com.cleo.cleos.data.AppSettings
 import com.cleo.cleos.data.EnvelopeSnapshot
 import com.cleo.cleos.data.EnvelopeThemes
@@ -95,13 +97,13 @@ fun EnvelopeThemePicker(selected: EnvelopeSnapshot? = null, onPick: ((EnvelopeSn
                         if(onPick!=null) Button(enabled=!busy,contentPadding=PaddingValues(horizontal=if(compact)8.dp else 24.dp),onClick={onPick(current);onDismiss()}) { Text(if(compact) "使用" else "本次使用") }
                         Box {
                             TextButton(enabled=!busy,contentPadding=PaddingValues(horizontal=if(compact)8.dp else 12.dp),onClick={more=true}) {Text("更多")}
-                            DropdownMenu(expanded=more,onDismissRequest={more=false}) {
-                                DropdownMenuItem(enabled=s.customEnvelopeThemes.size<EnvelopeThemes.MAX_CUSTOM,text={Text("新建样式")},onClick={more=false;editing=current.copy(id="custom-"+UUID.randomUUID(),name="我的信封");notice=null})
+                            GlassMenu(expanded=more,onDismissRequest={more=false}) {
+                                GlassMenuRow("新建样式", enabled=s.customEnvelopeThemes.size<EnvelopeThemes.MAX_CUSTOM, onClick={more=false;editing=current.copy(id="custom-"+UUID.randomUUID(),name="我的信封");notice=null})
                                 if(current.id.startsWith("custom-")) {
-                                    DropdownMenuItem(text={Text("编辑样式")},onClick={more=false;editing=current;notice=null})
-                                    DropdownMenuItem(text={Text("删除样式")},onClick={more=false;change { old->old.copy(customEnvelopeThemes=old.customEnvelopeThemes.filterNot{it.id==current.id},defaultEnvelopeTheme=if(old.defaultEnvelopeTheme==current.id) "ink-white" else old.defaultEnvelopeTheme) };selectedId="ink-white"})
+                                    GlassMenuRow("编辑样式") { more=false;editing=current;notice=null }
+                                    GlassMenuRow("删除样式", danger=true) { more=false;change { old->old.copy(customEnvelopeThemes=old.customEnvelopeThemes.filterNot{it.id==current.id},defaultEnvelopeTheme=if(old.defaultEnvelopeTheme==current.id) "ink-white" else old.defaultEnvelopeTheme) };selectedId="ink-white" }
                                 }
-                                DropdownMenuItem(text={Text("恢复默认")},onClick={more=false;change{it.copy(defaultEnvelopeTheme="ink-white",aiEnvelopeChoice=false)};selectedId="ink-white"})
+                                GlassMenuRow("恢复默认") { more=false;change{it.copy(defaultEnvelopeTheme="ink-white",aiEnvelopeChoice=false)};selectedId="ink-white" }
                             }
                         }
                     }

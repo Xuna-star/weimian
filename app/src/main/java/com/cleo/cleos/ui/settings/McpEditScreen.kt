@@ -27,7 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material3.AlertDialog
+import com.cleo.cleos.ui.common.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -179,6 +179,7 @@ fun McpEditScreen(id: String, onBack: () -> Unit) {
         ) {
             Card {
                 OutlinedTextField(
+                    shape = SettingsFieldShape,
                     value = vm.name,
                     onValueChange = { vm.name = it.take(20) },
                     label = { Text("名字") },
@@ -187,6 +188,7 @@ fun McpEditScreen(id: String, onBack: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
+                    shape = SettingsFieldShape,
                     value = vm.url,
                     onValueChange = { vm.url = it.trim() },
                     label = { Text("地址") },
@@ -197,6 +199,7 @@ fun McpEditScreen(id: String, onBack: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
+                    shape = SettingsFieldShape,
                     value = vm.token,
                     onValueChange = { vm.token = it },
                     label = { Text("Token") },
@@ -208,6 +211,7 @@ fun McpEditScreen(id: String, onBack: () -> Unit) {
                 )
                 HttpPermissionControl(vm.url, vm.httpOwner)
                 OutlinedTextField(
+                    shape = SettingsFieldShape,
                     value = vm.header,
                     onValueChange = { vm.header = it },
                     label = { Text("另一个请求头") },

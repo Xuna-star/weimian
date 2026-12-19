@@ -22,6 +22,8 @@ class Companions(
     private val settings: SettingsRepository,
     private val secrets: SecretStore,
     private val images: ImageStore,
+    /** A TA's call recordings are only theirs: they go when the TA does. */
+    private val recordings: CallRecordings,
 ) {
     private val lock = Mutex()
 
@@ -177,8 +179,10 @@ class Companions(
             db.memories().deleteFor(id)
             db.lore().deleteFor(id)
             db.favorites().deleteFor(id)
+            db.callRecordings().deleteFor(id)
             db.companions().delete(id)
         }
+        recordings.deleteFor(id)
         for(file in (pictures + keptFiles + listOfNotNull(gone.avatar,gone.userAvatar)).distinct()) discardAvatar(file)
         settings.update { it.copy(feedPhotoTas = it.feedPhotoTas - id) }
         val talkingTo = settings.currentCompanion.first() ?: list.first().id

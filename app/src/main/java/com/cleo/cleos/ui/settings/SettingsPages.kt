@@ -20,12 +20,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Inventory2
@@ -34,7 +38,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Widgets
-import androidx.compose.material3.AlertDialog
+import com.cleo.cleos.ui.common.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -47,6 +51,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -77,23 +82,33 @@ import com.cleo.cleos.ui.common.avatarLetter
  */
 enum class SettingsPage(val title: String) {
     Profile("资料与性格"),
+    Me("我的资料"),
     Model("模型"),
     Behavior("说话方式"),
     Abilities("能做的事"),
+    ImageGen("生图设置"),
     Voice("TA 的声音"),
     Mcp("外部服务（MCP）"),
-    Chat("聊天"),
-    VoiceInput("发语音"),
+    Memory("记忆库"),
+    Chat("聊天显示"),
+    Recap("记得多少"),
+    Features("功能模型"),
+    VoiceInput("语音转文字"),
     Look("外观"),
+    Calls("通话与通知"),
     Data("数据与备份"),
     About("关于"),
+    Diagnostics("排错"),
     ;
 
     /** Whose these are, under the page's title: the TA's own, or every TA's. */
     fun subtitle(taName: String): String? = when (this) {
         Profile, Model, Behavior -> taName
         Voice -> "共用平台 · 音色可分别设置"
-        Abilities, Mcp -> "所有 TA 共用"
+        Me -> "所有 TA 共用 · 你是谁"
+        Abilities, Mcp, ImageGen, Diagnostics, Calls -> "所有 TA 共用"
+        Features -> "所有 TA 共用 · 留空跟随对话模型"
+        Chat, Recap, VoiceInput -> "所有 TA 共用"
         else -> null
     }
 
@@ -104,8 +119,8 @@ enum class SettingsPage(val title: String) {
 
 /** The switches on the abilities page, for the count on the list. */
 internal val ABILITIES = listOf(
-    ToolGroup.Messages, ToolGroup.Speak, ToolGroup.Stickers, ToolGroup.Pat, ToolGroup.Feed, ToolGroup.FeedActions, ToolGroup.Photos,
-    ToolGroup.Todos, ToolGroup.Memory, ToolGroup.WorldRecall, ToolGroup.Lore, ToolGroup.AiDiary, ToolGroup.Diary, ToolGroup.Secrets, ToolGroup.Letters,
+    ToolGroup.Messages, ToolGroup.Speak, ToolGroup.Stickers, ToolGroup.Pat, ToolGroup.Feed, ToolGroup.FeedActions, ToolGroup.Photos, ToolGroup.ImageGen, ToolGroup.Album,
+    ToolGroup.Todos, ToolGroup.WorldRecall, ToolGroup.Lore, ToolGroup.AiDiary, ToolGroup.Diary, ToolGroup.Secrets, ToolGroup.Letters,
     ToolGroup.PhoneBattery, ToolGroup.PhoneUsage, ToolGroup.PhoneAppUsage, ToolGroup.Weather, ToolGroup.Location, ToolGroup.Alarm, ToolGroup.Calendar, ToolGroup.Music, ToolGroup.Avatar,
 )
 
@@ -126,6 +141,7 @@ internal fun SettingsDirectory(vm: SettingsViewModel, onOpenLore: (Long) -> Unit
     val crashed = remember { CrashLog.read(context) != null }
     val noted = remember { CrashLog.readNote(context) != null }
 
+    // 这位 TA 自己的：换谁就看谁的，所以放在最上面，头像就是那个"换一个"的入口。
     ListCard {
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Avatar(ta?.avatar, ta?.avatarEmoji ?: avatarLetter(vm.aiName, "TA"), 40.dp)
@@ -165,8 +181,15 @@ internal fun SettingsDirectory(vm: SettingsViewModel, onOpenLore: (Long) -> Unit
         }
     }
 
-    ListCard("服务与能力") {
-        Entry(Icons.Rounded.Widgets, "能做的事", "开着 ${ABILITIES.count { it in settings.tools }} 项") { onOpen(SettingsPage.Abilities) }
+    // 所有 TA 共用的：开了哪些、能连哪些。记忆库是 Serein 那个 MCP 服务的面板，归在这一行里。
+    ListCard("能力与服务") {
+        val pictures = listOfNotNull(
+            "生图".takeIf { ToolGroup.ImageGen in settings.tools },
+            "看相册".takeIf { ToolGroup.Album in settings.tools },
+        ).joinToString(" · ")
+        Entry(Icons.Rounded.Widgets, "能做的事", "开着 ${ABILITIES.count { it in settings.tools }} 项" + if (pictures.isEmpty()) "" else " · $pictures") {
+            onOpen(SettingsPage.Abilities)
+        }
         RowDivider()
         val voice = vm.voiceService
         when {
@@ -179,41 +202,78 @@ internal fun SettingsDirectory(vm: SettingsViewModel, onOpenLore: (Long) -> Unit
             }
         }
         RowDivider()
-        Entry(
-            Icons.Rounded.Extension,
-            "外部服务（MCP）",
-            if (servers.isEmpty()) "还没接" else "接了 ${servers.size} 个，开着 ${servers.count { it.enabled }} 个",
-        ) { onOpen(SettingsPage.Mcp) }
+        val memory = servers.firstOrNull { it.id == com.cleo.cleos.data.SereinPanel.SERVER_ID }
+        val connects = if (servers.isEmpty()) "还没接" else "接了 ${servers.size} 个，开着 ${servers.count { it.enabled }} 个"
+        val remember = when {
+            memory == null || memory.url.isBlank() -> ""
+            !memory.enabled -> " · 记忆库关着"
+            else -> " · 记忆库已连接"
+        }
+        Entry(Icons.Rounded.Extension, "外部服务（MCP）", connects + remember) { onOpen(SettingsPage.Mcp) }
     }
 
-    ListCard("App") {
-        val you = if (vm.userName.isBlank()) "还没填你的名字" else "叫你${vm.userName.trim()}"
-        Entry(Icons.Rounded.ChatBubbleOutline, "聊天", "$you · 带上最近 ${vm.historySize} 条 · " + if (settings.chatAvatars) "显示头像" else "不显示头像") {
+    // 聊天本身：怎么显示、记得多少、谁来总结和翻译、你说的话怎么变成字。
+    ListCard("聊天") {
+        val size = when (settings.chatTextSize) {
+            14 -> "小"
+            15 -> "标准"
+            16 -> "大"
+            else -> "特大"
+        }
+        val gap = when {
+            settings.messageSpacing <= 2 -> "紧贴"
+            settings.messageSpacing >= 12 -> "宽松"
+            else -> "标准"
+        }
+        Entry(Icons.Rounded.ChatBubbleOutline, "聊天显示", "字号$size · 间距$gap · " + if (settings.chatAvatars) "带头像" else "不带头像") {
             onOpen(SettingsPage.Chat)
         }
         RowDivider()
+        val trigger = if (vm.recapTrigger == com.cleo.cleos.data.RecapTrigger.CONTEXT) "上下文 ${vm.recapPercent}%" else "最近 ${vm.historySize} 条"
+        val pictures = if (vm.pictureRounds == 0) "照片不看画面" else "照片带 ${vm.pictureRounds} 轮"
+        val said = vm.recapSections.count { it.enabled && it.saysAnything }
+        val recap = if (said > 0) "前情提要 $said 条小节" else if (vm.recapRule.isNotBlank()) "前情提要按你的规则" else "前情提要自动整理"
+        Entry(Icons.Rounded.History, "记得多少", "$trigger · $pictures · $recap") { onOpen(SettingsPage.Recap) }
+        RowDivider()
+        val features = listOfNotNull(
+            vm.recapModel.trim().takeIf { it.isNotEmpty() }?.let { "总结 $it" },
+            vm.translateModel.trim().takeIf { it.isNotEmpty() }?.let { "翻译 $it" },
+        ).joinToString(" · ").ifEmpty { "都跟随对话模型" }
+        Entry(Icons.Rounded.Tune, "功能模型", features) { onOpen(SettingsPage.Features) }
+        RowDivider()
         val transcriber = Voice.presets.firstOrNull { it.baseUrl == vm.voiceBaseUrl.trim().trimEnd('/') }?.name ?: host(vm.voiceBaseUrl)
-        Entry(Icons.Rounded.Mic, "发语音", if (vm.voiceBaseUrl.isBlank()) "还没接转文字的服务" else "转文字：$transcriber") {
+        Entry(Icons.Rounded.Mic, "语音转文字", if (vm.voiceBaseUrl.isBlank()) "还没接转文字的服务" else "转文字：$transcriber") {
             onOpen(SettingsPage.VoiceInput)
         }
-        RowDivider()
+    }
+
+    // 这台手机上的：长什么样、电话怎么提醒、数据放哪、出了事找谁。
+    ListCard("应用") {
+        val you = if (vm.userName.isBlank()) "还没填你的名字" else "叫你${vm.userName.trim()}"
         val glass = when (settings.glassMode) {
             GlassMode.Auto -> "跟随壁纸"
             GlassMode.Light -> "浅色"
             GlassMode.Dark -> "深色"
         }
-        Entry(Icons.Rounded.Palette, "外观", (if (settings.wallpaper == null) "默认壁纸" else "自己的壁纸") + " · 玻璃$glass") {
+        Entry(Icons.Rounded.Palette, "外观", "$you · " + (if (settings.wallpaper == null) "默认壁纸" else "自己的壁纸") + " · 玻璃$glass") {
             onOpen(SettingsPage.Look)
         }
         RowDivider()
-        Entry(Icons.Rounded.Inventory2, "数据与备份", "导出、恢复、导入记忆") { onOpen(SettingsPage.Data) }
+        val calls = listOfNotNull(
+            "上岛".takeIf { settings.islandEnabled },
+            "回复中也挂岛".takeIf { settings.islandEnabled && settings.replyIslandEnabled },
+            "细雨页已藏".takeIf { context.packageName == "com.chat.cleos.xun" && !settings.sereinTabVisible },
+        ).joinToString(" · ").ifEmpty { "不上岛，只有普通通知" }
+        Entry(Icons.Rounded.Call, "通话与通知", calls) { onOpen(SettingsPage.Calls) }
+        RowDivider()
+        Entry(Icons.Rounded.Inventory2, "数据与备份", "导出、恢复、导入资料") { onOpen(SettingsPage.Data) }
         RowDivider()
         if (crashed) {
-            Entry(Icons.Rounded.Info, "关于", "Cleos $version · 上次闪退了，记录在这里", palette.error) { onOpen(SettingsPage.About) }
+            Entry(Icons.Rounded.Info, "关于", "$version · 上次闪退了，去排错里看", palette.error) { onOpen(SettingsPage.About) }
         } else if (noted) {
-            Entry(Icons.Rounded.Info, "关于", "Cleos $version · 后台有件事没做成，记录在这里", palette.error) { onOpen(SettingsPage.About) }
+            Entry(Icons.Rounded.Info, "关于", "$version · 后台有件事没做成，去排错里看", palette.error) { onOpen(SettingsPage.About) }
         } else {
-            Entry(Icons.Rounded.Info, "关于", "Cleos $version · 新版本、许可与出处") { onOpen(SettingsPage.About) }
+            Entry(Icons.Rounded.Info, "关于", "$version · 二改声明与许可") { onOpen(SettingsPage.About) }
         }
     }
 
@@ -272,7 +332,7 @@ internal fun ListCard(title: String? = null, content: @Composable ColumnScope.()
     ) {
         Column {
             if (title != null) {
-                Text(title, color = palette.accentContent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 4.dp))
+                Box(Modifier.padding(bottom = 4.dp)) { SectionLabel(title) }
             }
             content()
         }
@@ -294,7 +354,7 @@ internal fun RowDivider(inset: androidx.compose.ui.unit.Dp = 46.dp) {
 
 /** One group to open: its icon, its name, and in one line how it stands ([summaryColor] when it needs seeing to). */
 @Composable
-private fun Entry(icon: ImageVector, title: String, summary: String, summaryColor: Color? = null, onClick: () -> Unit) {
+internal fun Entry(icon: ImageVector, title: String, summary: String, summaryColor: Color? = null, onClick: () -> Unit) {
     val palette = LocalGlassPalette.current
     Row(
         Modifier
@@ -306,7 +366,10 @@ private fun Entry(icon: ImageVector, title: String, summary: String, summaryColo
         Box(
             Modifier
                 .size(34.dp)
-                .background(palette.accent.copy(alpha = 0.12f), CircleShape),
+                .background(
+                    Brush.linearGradient(listOf(palette.accent.copy(alpha = 0.22f), palette.accent.copy(alpha = 0.07f))),
+                    CircleShape,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(icon, contentDescription = null, tint = palette.accentContent, modifier = Modifier.size(19.dp))
@@ -325,11 +388,56 @@ private fun Entry(icon: ImageVector, title: String, summary: String, summaryColo
  * the line says it all). The explanations are what made the old page ten screens long: most are
  * read once, and then only take room. The switch alone turns it on and off.
  */
+/**
+ * Same switch, with the 34dp circle the neighbouring rows have. Use it on a page of [Entry] rows,
+ * where a bare line of text would start at the very edge and leave a hole where the icon goes.
+ */
 @Composable
-internal fun ExplainedSwitch(title: String, line: String, full: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun ExplainedSwitchWithIcon(
+    icon: ImageVector,
+    title: String,
+    line: String,
+    full: String?,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) = ExplainedSwitchBody(icon, title, line, full, checked, onChange)
+
+@Composable
+internal fun ExplainedSwitch(title: String, line: String, full: String?, checked: Boolean, onChange: (Boolean) -> Unit) =
+    ExplainedSwitchBody(null, title, line, full, checked, onChange)
+
+@Composable
+private fun ExplainedSwitchBody(
+    icon: ImageVector?,
+    title: String,
+    line: String,
+    full: String?,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
     val palette = LocalGlassPalette.current
     var open by rememberSaveable(title) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (icon == null) Modifier else Modifier.heightIn(min = 56.dp))
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .background(
+                        Brush.linearGradient(listOf(palette.accent.copy(alpha = 0.22f), palette.accent.copy(alpha = 0.07f))),
+                        CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = palette.accentContent, modifier = Modifier.size(19.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+        }
         Column(
             Modifier
                 .weight(1f)

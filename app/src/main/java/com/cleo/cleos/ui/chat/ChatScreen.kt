@@ -63,6 +63,8 @@ import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.MailOutline
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Call
@@ -77,7 +79,7 @@ import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.AlertDialog
+import com.cleo.cleos.ui.common.AlertDialog
 import com.cleo.cleos.data.MessageEdits
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -103,6 +105,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -111,6 +114,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -141,6 +145,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.cleo.cleos.ai.ChatRepository
+import com.cleo.cleos.ai.ApiEndpoint
+import com.cleo.cleos.data.ApiPresets
 import com.cleo.cleos.ai.LyricLine
 import com.cleo.cleos.ai.MusicAction
 import com.cleo.cleos.ai.NowPlaying
@@ -159,6 +165,7 @@ import com.cleo.cleos.ai.StreamingReply
 import com.cleo.cleos.ai.Voice
 import com.cleo.cleos.data.MessageAudio
 import com.cleo.cleos.data.MessageAudios
+import com.cleo.cleos.data.GallerySaver
 import com.cleo.cleos.data.MessageImage
 import com.cleo.cleos.data.MessageImages
 import com.cleo.cleos.data.MessageQuote
@@ -168,8 +175,11 @@ import com.cleo.cleos.data.FeedShares
 import com.cleo.cleos.data.MessageReactions
 import com.cleo.cleos.data.MessageUsages
 import com.cleo.cleos.data.Pats
+import com.cleo.cleos.data.ResumeLine
 import com.cleo.cleos.data.StickerBook
 import com.cleo.cleos.data.StickerText
+import com.cleo.cleos.data.UserThought
+import com.cleo.cleos.data.UserThoughts
 import com.cleo.cleos.data.db.MessageEntity
 import com.cleo.cleos.data.db.StickerEntity
 import com.cleo.cleos.glass.Backdrop
@@ -199,12 +209,15 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.time.LocalDate
 
-private data class Face(val file: String?, val letter: String)
+private data class Face(val file: String?, val letter: String, val frame: String? = null)
 
 /** Whose picture goes beside which bubbles; null when the chat shows no avatars. */
 private data class Faces(val me: Face, val ai: Face)
 
 private val LocalFaces = compositionLocalOf<Faces?> { null }
+
+/** The shape of the avatars beside the bubbles: a circle, or the rounded square the setting asks for. */
+private val LocalAvatarShape = compositionLocalOf<Shape> { CircleShape }
 
 /** The chat's text: its size from settings, and the line height that goes with it. */
 internal val AvatarSize = 34.dp
@@ -218,7 +231,7 @@ private val MaxPictureHeight = 260.dp
 /** The input bar's height on one line; its round ends have half this as radius. */
 
 /** Pictures in one message: as many as are sent along with a request. */
-private const val MAX_ATTACHMENTS = Prompt.MAX_IMAGES
+private const val MAX_ATTACHMENTS = Prompt.MAX_SEND_IMAGES
 private data class LetterLaunch(val owner: Long, val conversation: Long?, val id: Long? = null)
 
 @Composable
@@ -235,8 +248,11 @@ fun ChatTab(
     val c = appContainer()
     var letterLaunch by remember { mutableStateOf<LetterLaunch?>(null) }
     var extrasOpen by remember(state.conversationId) { mutableStateOf(false) }
+    // The sheet that writes the person's own thinking for the next message.
+    var thoughtOpen by remember(state.conversationId) { mutableStateOf(false) }
     // Whether this is the tab on screen: the page stays composed while another tab shows (MainScreen).
     val pageShown = LocalPageShown.current
+    var chatResumed by remember { mutableStateOf(false) }
     // This chat on screen: what a TA says on its own here needs no notification (see Later). Off
     // again when the app goes to the back, another tab or screen comes up, or another conversation
     // is opened. A notification already up stays: it goes when the person swipes it away or taps it,
@@ -245,7 +261,11 @@ fun ChatTab(
         // Null until the conversation has loaded.
         val shown = state.conversationId?.takeIf { pageShown }
         if (shown != null) c.chatOnScreen = shown
-        onPauseOrDispose { if (shown != null && c.chatOnScreen == shown) c.chatOnScreen = null }
+        chatResumed = true
+        onPauseOrDispose {
+            chatResumed = false
+            if (shown != null && c.chatOnScreen == shown) c.chatOnScreen = null
+        }
     }
     val chatLetters by remember(state.companionId) { c.db.letters().observeFor(state.companionId) }.collectAsStateWithLifecycle(emptyList())
     val letterMap = remember(chatLetters) { chatLetters.associateBy { it.id } }
@@ -267,7 +287,9 @@ fun ChatTab(
         val np = nowPlaying
         if (np != null) barSong = np
         val left = when {
-            np == null -> 0L
+            // A player says nothing of what it plays for a moment between two songs. Taking that
+            // for the end of the music took the bar away and brought it back for every switch.
+            np == null -> NULL_GRACE_MS
             np.playing -> Long.MAX_VALUE
             else -> PAUSED_SHOWN_MS - (SystemClock.elapsedRealtime() - np.at)
         }
@@ -278,17 +300,62 @@ fun ChatTab(
         }
     }
     // The player's own lyrics when it gives them (they can come a moment after the song does); LRCLIB's otherwise.
-    val fetched by produceState<List<LyricLine>?>(null, barSong?.song, barShown) {
-        value = null
+    // Which song the fetched words belong to is kept beside them: the effect above only clears them
+    // once it runs, and that is after the frame in which the song changed is drawn, so the words of
+    // the song before would be shown under the new song's name for a moment at every switch.
+    var fetched by remember { mutableStateOf<List<LyricLine>?>(null) }
+    var fetchedSong by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(barSong?.song, barShown) {
         val np = barSong
-        if (np != null && barShown && np.words == null) value = c.lyrics.of(np.title, np.artist, np.durationMs)
+        fetched = null
+        fetchedSong = null
+        if (np != null && barShown && np.words == null) {
+            val lines = c.lyrics.of(np.title, np.artist, np.durationMs)
+            fetched = lines
+            fetchedSong = np.song
+        }
     }
-    val words = barSong?.words ?: fetched
+    val words = barSong?.words ?: fetched.takeIf { fetchedSong == barSong?.song }
     var switching by remember { mutableStateOf(false) }
     var switcherAnchor by remember { mutableStateOf<Rect?>(null) }
     LaunchedEffect(pageShown) { if (!pageShown) switching = false }
+    // The model menu, opened by the small line under the TA's name: the models the service
+    // this TA talks to says it has, read the moment the menu opens.
+    var modelMenu by remember { mutableStateOf(false) }
+    var modelsLoading by remember { mutableStateOf(false) }
+    var models by remember { mutableStateOf<List<String>>(emptyList()) }
+    var modelsNote by remember { mutableStateOf<String?>(null) }
+    var modelsReload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(pageShown) { if (!pageShown) modelMenu = false }
+    val modelTa = companions.firstOrNull { it.id == state.companionId }
+    LaunchedEffect(modelMenu, modelsReload, modelTa?.id) {
+        if (!modelMenu) {
+            modelsLoading = false
+            return@LaunchedEffect
+        }
+        modelsLoading = true
+        val ta = modelTa ?: run { modelsLoading = false; return@LaunchedEffect }
+        val key = c.secrets.key(ta.apiBaseUrl).orEmpty()
+        val listed = runCatching {
+            c.chatClient.models(ApiEndpoint(ta.apiBaseUrl, key, ta.apiModel))
+        }.getOrNull()?.takeIf { it.isNotEmpty() }
+        // 智谱 and the like keep no list; a preset already knows their chat models.
+        val known = listed ?: ApiPresets.at(ta.apiBaseUrl)?.models?.takeIf { it.isNotEmpty() }
+        models = known.orEmpty()
+        modelsNote = if (known == null) "这家服务没有给出模型列表，模型名可以在设置里手填。" else null
+        modelsLoading = false
+    }
     var readingRecap by remember { mutableStateOf(false) }
+    // 折进前情提要的聊天默认不画，点开了才铺回去；换一个会话重新收起。
+    // 前情提要之前的那部分只在点了「显示」之后才查回来，状态在 ViewModel 里（换会话自动收起）。
     val context = LocalContext.current
+    // 手动总结的结果只说一句，说完就清掉，免得重组时又弹一遍。
+    LaunchedEffect(vm.summaryNote) {
+        vm.summaryNote?.let {
+            android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show()
+            vm.clearSummaryNote()
+        }
+    }
     // Voice messages: the recording under way, what the indicator shows, and the one playing.
     val recorder = remember { VoiceRecorder(c.images.dir) }
     var recording by remember { mutableStateOf(false) }
@@ -322,6 +389,8 @@ fun ChatTab(
     }
     var askVoiceSetup by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf<String?>(null) }
+    // One playback's interaction trace: playId, messageId, conversationId. Cleared by stopPlaying.
+    val activePlay = remember { arrayOfNulls<Any>(3) }
     // Counts what the person sends: sending takes the chat down to the newest, wherever it was.
     var sentCount by remember { mutableIntStateOf(0) }
     val player = remember { arrayOfNulls<MediaPlayer>(1) }
@@ -334,6 +403,7 @@ fun ChatTab(
     // The "tool" row whose call is open: what was asked of the tool, and what it answered.
     var readingTool by remember { mutableStateOf<Long?>(null) }
     var editingMessage by remember { mutableStateOf<MessageEntity?>(null) }
+    var editingAssistant by remember { mutableStateOf<MessageEntity?>(null) }
     var editSaving by remember { mutableStateOf(false) }
     var editProblem by remember { mutableStateOf<String?>(null) }
     val askMicForCall = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -353,6 +423,17 @@ fun ChatTab(
         }
         player[0] = null
         playing = null
+        for (i in activePlay.indices) activePlay[i] = null
+    }
+
+    /** Natural end of a voice message (not a manual stop): the same playId's ended event, then stop. */
+    fun finishPlay() {
+        val playId = activePlay[0] as? String
+        val messageId = activePlay[1] as? Long
+        val conversationId = activePlay[2] as? Long
+        if (playId != null && messageId != null && conversationId != null)
+            c.interactions.voiceEnded(conversationId, messageId, playId)
+        stopPlaying()
     }
 
     /**
@@ -360,7 +441,7 @@ fun ChatTab(
      * is switched on: made the first time it is played, which takes a moment; it shows as playing
      * meanwhile, and a tap then stops it as usual.
      */
-    fun play(file: String, theirs: Boolean) {
+    fun play(file: String, theirs: Boolean, messageId: Long? = null) {
         val again = playing == file
         stopPlaying()
         if (again) return
@@ -371,11 +452,19 @@ fun ChatTab(
             val p = MediaPlayer()
             runCatching {
                 p.setDataSource((ear ?: c.images.file(file)).path)
-                p.setOnCompletionListener { stopPlaying() }
+                p.setOnCompletionListener { finishPlay() }
                 p.prepare()
                 p.start()
             }.onSuccess {
                 player[0] = p
+                val conversationId = state.conversationId
+                if (theirs && messageId != null && conversationId != null) {
+                    val playId = java.util.UUID.randomUUID().toString()
+                    activePlay[0] = playId
+                    activePlay[1] = messageId
+                    activePlay[2] = conversationId
+                    c.interactions.voiceStarted(conversationId, messageId, playId)
+                }
             }.onFailure {
                 p.release()
                 playing = null
@@ -554,11 +643,37 @@ fun ChatTab(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val imeBottom = with(density) { WindowInsets.ime.getBottom(this).toDp() }
     val inputBottom = if (imeBottom > bottomInset) imeBottom + 8.dp else bottomInset
-    val storedRows = remember(state.messages, state.recapUntil, state.avatarEachMessage, appSettings.showThought) {
-        buildRows(state.messages, state.recapUntil, eachFace = state.avatarEachMessage, showThought = appSettings.showThought)
+    val storedRows = remember(state.messages, state.recapUntil, state.avatarEachMessage, appSettings.showThought,
+        state.foldedShown, state.foldedCount) {
+        buildRows(state.messages, state.recapUntil, eachFace = state.avatarEachMessage,
+            showThought = appSettings.showThought, showFolded = state.foldedShown, foldedCount = state.foldedCount)
     }
     val rows = remember(storedRows, state.streaming, appSettings.showThought) {
         withLiveRows(storedRows, state.messages, state.streaming, appSettings.showThought)
+    }
+    // 轻互动：当前会话里真正进入可视区（至少 1%）的 AI 气泡才算已读；切走或退到后台时不计。
+    val liveRows by rememberUpdatedState(rows)
+    LaunchedEffect(listState, pageShown, chatResumed, state.conversationId) {
+        val conversationId = state.conversationId
+        if (!pageShown || !chatResumed || conversationId == null) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            info.visibleItemsInfo.filter { item ->
+                val top = maxOf(item.offset, info.viewportStartOffset)
+                val bottom = minOf(item.offset + item.size, info.viewportEndOffset)
+                val shown = bottom - top
+                item.size > 0 && shown > 0 && shown * 100 >= item.size
+            }.map { it.key }
+        }.collect { keys ->
+            val byKey = liveRows.associateBy { it.key }
+            for (key in keys) {
+                val row = byKey[key] as? ChatRow.Message ?: continue
+                val m = row.message
+                if (m.role != "assistant" || m.error != null) continue
+                if (m.content.isBlank() && m.audio == null) continue
+                c.interactions.read(conversationId, m.id)
+            }
+        }
     }
     // The calls something was said in: only those have words to open.
     val callsSaid = remember(state.messages) { state.messages.mapNotNullTo(HashSet()) { it.call } }
@@ -607,10 +722,12 @@ fun ChatTab(
         null
     } else {
         Faces(
-            me = Face(state.userAvatar, avatarLetter(state.userName, "我")),
-            ai = Face(state.aiAvatar, state.aiAvatarEmoji ?: avatarLetter(state.aiName, "TA")),
+            me = Face(state.userAvatar, avatarLetter(state.userName, "我"), state.userFrame),
+            ai = Face(state.aiAvatar, state.aiAvatarEmoji ?: avatarLetter(state.aiName, "TA"), state.aiFrame),
         )
     }
+    // Only this page's avatars take the rounded square; every other screen keeps the circle.
+    val avatarShape = if (appSettings.avatarSquare) RoundedCornerShape(appSettings.avatarCorner.dp) else CircleShape
 
     // Follow new messages, unless the user has scrolled up to read something older. Judged by
     // where the newest message from before this update is now, not by the bottom row's index:
@@ -753,7 +870,15 @@ fun ChatTab(
             // The title is the TA; tapping it switches to another one or adds one.
             GlassTopBar(
                 title = if (selecting) "已选 ${selected.size} 条" else state.aiName.ifBlank { "聊天" },
-                subtitle = state.model.takeIf { !selecting }?.takeIf { it.isNotBlank() }?.let { "$it ▾" },
+                subtitle = if (selecting) null else state.model.ifBlank { "选模型" } + " ▾",
+                subtitleInline = true,
+                onSubtitleClick = if (selecting) null else {
+                    {
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        modelMenu = true
+                    }
+                },
                 backdrop = page,
                 leading = {
                     if (selecting) TextButton(onClick = { selecting = false; selected = emptySet() }) { Text("取消") }
@@ -811,7 +936,14 @@ fun ChatTab(
                 backdrop = page,
                 type = chatType,
                 text = input,
-                onTextChange = { input = it; editProblem = null; if (it.isBlank() && editingMessage == null) diaryRequestId = null },
+                onTextChange = { value ->
+                    val conversationId = state.conversationId
+                    if (editingMessage == null && conversationId != null && input.isNotBlank() && value.isBlank())
+                        c.interactions.draftCleared(conversationId, manual = true)
+                    input = value
+                    editProblem = null
+                    if (value.isBlank() && editingMessage == null) diaryRequestId = null
+                },
                 attachments = editingMessage?.let { m ->
                     val cardFiles = FeedShares.decode(m.feedShare)?.images.orEmpty().map { it.file }.toSet()
                     MessageImages.decode(m.images).filterNot { it.file in cardFiles }
@@ -822,6 +954,14 @@ fun ChatTab(
                 onPick = { pickingAttachment = true; vm.typing(true, processingMedia = true); picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                 extrasOpen = extrasOpen,
                 onExtras = { extrasOpen = !extrasOpen; drawerOpen = false; keyboard?.hide() },
+                thought = vm.thoughtDraft,
+                onThought = { extrasOpen = false; keyboard?.hide(); thoughtOpen = true },
+                onResume = {
+                    extrasOpen = false
+                    if (ResumeLine.of(input) == null) input = "/resume " + input.trim()
+                },
+                onSummarize = vm::summarizeNow,
+                summarizing = vm.summarizing,
                 onWriteLetter = { extrasOpen = false; letterLaunch = LetterLaunch(state.companionId, state.conversationId) },
                 canRequestLetter = !state.replying && ToolGroup.Letters in appSettings.tools && companions.firstOrNull { it.id == state.companionId }?.let {
                     com.cleo.cleos.ai.InstantLetterRules.mode(it.instantLetterMode) != com.cleo.cleos.ai.InstantLetterRules.OFF } == true,
@@ -854,6 +994,9 @@ fun ChatTab(
                             editSaving = false
                             if (problem == null) { cancelEditing(); sentCount++ } else editProblem = problem
                         }
+                    } else if (ResumeLine.of(input) != null) {
+                        // A window change goes through a question first: new window or this one.
+                        vm.askResume(input)
                     } else if (vm.send(input, diaryRequestId, pendingShare)) {
                         shareDraft = ""
                         diaryRequestId = null
@@ -890,6 +1033,30 @@ fun ChatTab(
                     .padding(bottom = inputBottom)
                     .onSizeChanged { inputHeight = it.height },
             )
+            if (thoughtOpen) ThoughtSheet(
+                initial = vm.thoughtDraft,
+                onDismiss = { thoughtOpen = false },
+                onSave = { vm.editThought(it); thoughtOpen = false },
+            )
+            editingAssistant?.let { m ->
+                AssistantEditSheet(
+                    message = m,
+                    onDismiss = { editingAssistant = null },
+                    onSave = { text, thought, done -> vm.editAssistant(m, text, thought, done) },
+                )
+            }
+            vm.resumeDraft?.let { draft ->
+                ResumeSheet(
+                    draft = draft,
+                    onPick = { newWindow ->
+                        if (vm.runResume(newWindow)) {
+                            input = ""
+                            sentCount++
+                        }
+                    },
+                    onDismiss = vm::dismissResume,
+                )
+            }
             if (!selecting && !recording && !drawerOpen && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 80)) {
                 GlassIconButton(Icons.Rounded.ArrowDownward, "回到最新消息", {
                     scope.launch { listState.scrollToItem(0) }
@@ -929,10 +1096,28 @@ fun ChatTab(
                     },
                 )
             }
+            switcherAnchor?.let { anchor ->
+                ModelSwitcher(
+                    visible = modelMenu && pageShown,
+                    anchor = anchor,
+                    backdrop = page,
+                    models = models,
+                    current = state.model,
+                    loading = modelsLoading,
+                    note = modelsNote,
+                    modifier = Modifier.matchParentSize(),
+                    onDismiss = { modelMenu = false },
+                    onPick = { model ->
+                        modelMenu = false
+                        if (model != state.model) vm.setModel(model)
+                    },
+                    onReload = { modelsReload++ },
+                )
+            }
         },
     ) {
         val inputTop = inputBottom + with(density) { inputHeight.toDp() }
-        CompositionLocalProvider(LocalFaces provides faces, LocalStickers provides stickerBook, LocalChatType provides chatType, LocalPat provides patActions,
+        CompositionLocalProvider(LocalFaces provides faces, LocalAvatarShape provides avatarShape, LocalStickers provides stickerBook, LocalChatType provides chatType, LocalPat provides patActions,
             LocalBubbleThemes provides (appSettings.myBubbleTheme to (appSettings.taBubbleThemes[state.companionId.toString()] ?: "glass")),
             LocalBubblePadding provides (appSettings.bubblePaddingX to appSettings.bubblePaddingY),
             LocalMessageSpacing provides appSettings.messageSpacing,
@@ -969,10 +1154,17 @@ fun ChatTab(
                 // alignment would put it at the top even in a reversed list.
                 verticalArrangement = Arrangement.spacedBy(com.cleo.cleos.data.BubbleSpacing.normalized(appSettings.messageSpacing).dp, Alignment.Bottom),
             ) {
-                items(rows, key = { it.key }) { row ->
+                // Same kind of row, same shape: what scrolls back in is built the way it was.
+                items(rows, key = { it.key }, contentType = { row -> row::class.simpleName ?: "row" }) { row ->
                     when (row) {
                         is ChatRow.Stamp -> TimeStamp(row.at)
-                        ChatRow.RecapMark -> RecapMark(state.aiName) { readingRecap = true }
+                        is ChatRow.RecapMark -> RecapMark(
+                            aiName = state.aiName,
+                            count = row.count,
+                            unfolded = state.foldedShown,
+                            onToggle = { vm.showFolded(!state.foldedShown) },
+                            onOpen = { readingRecap = true },
+                        )
                         is ChatRow.Woke -> ProactiveNote(row.at, state.companionId, state.aiName)
                         is ChatRow.Live -> LiveBubble(row.reply, state.aiName, vm::answerAsk)
                         is ChatRow.Activity -> ChatSelectionRow(
@@ -1034,7 +1226,7 @@ fun ChatTab(
                                                     failed = m.role == "tool" && ToolRuns.failed(note.orEmpty()),
                                                 )
                                             }
-                                            if (pictures.isNotEmpty()) ToolPictureCard(pictures, onOpenImage) {
+                                            if (pictures.isNotEmpty()) ToolPictureCard(pictures, showFace = row.showFace) {
                                                 selected = setOf(m.id); selecting = true
                                             }
                                         }
@@ -1058,8 +1250,10 @@ fun ChatTab(
                                     MessageBubble(
                                         message = m,
                                         reactionAvatar = if (m.role == "user") state.aiAvatar else state.userAvatar,
+                                        reactionFrame = if (m.role == "user") state.aiFrame else state.userFrame,
                                         reactionLetter = if (m.role == "user") state.aiAvatarEmoji ?: avatarLetter(state.aiName, "TA") else avatarLetter(state.userName, "我"),
                                         showFace = row.showFace,
+                                        faceEach = row.eachFace,
                                         letter = letterMap[m.letterId],
                                         letterSenderName = if (m.role == "user") state.userName.ifBlank { "我" } else state.aiName,
                                         onOpenLetter = { m.letterId?.let { letterLaunch = LetterLaunch(state.companionId, state.conversationId, it) } },
@@ -1074,16 +1268,22 @@ fun ChatTab(
                                         onVersions = messageVersions[m.id]?.takeIf { editingMessage == null }?.let { option ->
                                             { keyboard?.hide(); versionPicker = option.rootId }
                                         },
-                                        onEdit = if (!state.replying && !editSaving && MessageEdits.eligible(m)) ({
-                                            if (editingMessage == null) beforeEditInput = input
-                                            editingMessage = m; input = FeedShares.decode(m.feedShare)?.caption ?: m.content; editProblem = null; drawerOpen = false
-                                        }) else null,
+                                        onEdit = when {
+                                            state.replying || editSaving -> null
+                                            MessageEdits.eligible(m) -> ({
+                                                if (editingMessage == null) beforeEditInput = input
+                                                editingMessage = m; input = FeedShares.decode(m.feedShare)?.caption ?: m.content; editProblem = null; drawerOpen = false
+                                            })
+                                            MessageEdits.assistantEligible(m) -> ({ keyboard?.hide(); editingAssistant = m })
+                                            else -> null
+                                        },
                                         onOpenImage = onOpenImage,
                                         transcribing = m.id in state.transcribing,
                                         expandVoiceText = appSettings.expandVoiceText,
                                         showTokenUsage = appSettings.showTokenUsage,
                                         playingFile = playing,
-                                        onPlay = { play(it, theirs = m.role == "assistant") },
+                                        onPlay = { play(it, theirs = m.role == "assistant", messageId = m.id) },
+                                        onVoiceTranscriptViewed = { id -> state.conversationId?.let { c.interactions.transcriptViewed(it, id) } },
                                         onRetryVoice = { vm.retryVoice(m.id) },
                                         onVoiceText = { vm.retryVoice(m.id, answerAfter = false) },
                                         quote = quote?.let { quoteLabel(it) },
@@ -1118,9 +1318,12 @@ fun ChatTab(
             }
         }
 
-        if (state.loaded && !state.hasApiKey && state.messages.isEmpty()) {
+        // 只看分界之后的消息时，「这一批为空」不等于「这个会话是空的」：收进前情提要的那些
+        // 还在，标记行会说明去哪了，所以空态要让开。
+        val nothingHere = state.messages.isEmpty() && state.foldedCount == 0
+        if (state.loaded && !state.hasApiKey && nothingHere) {
             NoKeyCard({ onOpenSettingsPage(SettingsPage.Model) }, Modifier.align(Alignment.Center).padding(horizontal = 28.dp))
-        } else if (state.loaded && state.messages.isEmpty() && state.streaming == null) {
+        } else if (state.loaded && nothingHere && state.streaming == null) {
             GlassSurface(
                 modifier = Modifier.align(Alignment.Center),
                 style = palette.notice,
@@ -1335,17 +1538,33 @@ private fun TimeStamp(at: Long) {
     }
 }
 
-/** Where the messages sent verbatim begin; tapping it shows the recap. */
+/**
+ * Where the messages sent verbatim begin. The folded ones are not drawn (they are not sent either);
+ * the words open the recap, the small button puts them back on screen to look through.
+ */
 @Composable
-private fun RecapMark(aiName: String, onClick: () -> Unit) {
+private fun RecapMark(aiName: String, count: Int, unfolded: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
     val palette = LocalGlassPalette.current
+    val name = aiName.ifBlank { "TA" }
     Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
         GlassSurface(
-            modifier = Modifier.clickable(interactionSource = null, indication = null, onClick = onClick),
             shape = GlassShape.Capsule,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
         ) {
-            Text("往上的，${aiName.ifBlank { "TA" }}记成了前情提要 ›", color = palette.contentSecondary, fontSize = 12.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "往上的 $count 条，$name 记成了前情提要",
+                    color = palette.contentSecondary, fontSize = 12.sp,
+                    modifier = Modifier.clickable(interactionSource = null, indication = null, onClick = onOpen),
+                )
+                Text(
+                    if (unfolded) "收起" else "显示",
+                    color = palette.accentContent, fontSize = 12.sp,
+                    modifier = Modifier
+                        .clickable(interactionSource = null, indication = null, onClick = onToggle)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
         }
     }
 }
@@ -1382,8 +1601,10 @@ private fun RecapDialog(aiName: String, recap: String?, onSave: (String) -> Unit
 private fun MessageBubble(
     message: MessageEntity,
     reactionAvatar: String?,
+    reactionFrame: String? = null,
     reactionLetter: String,
     showFace: Boolean,
+    faceEach: Boolean = false,
     canRetry: Boolean,
     onRetry: () -> Unit,
     onDelete: () -> Unit,
@@ -1392,6 +1613,7 @@ private fun MessageBubble(
     expandVoiceText: Boolean = false,
     playingFile: String? = null,
     onPlay: (String) -> Unit = {},
+    onVoiceTranscriptViewed: (Long) -> Unit = {},
     onRetryVoice: () -> Unit = {},
     onVoiceText: () -> Unit = {},
     quote: String? = null,
@@ -1413,6 +1635,8 @@ private fun MessageBubble(
 ) {
     val palette = LocalGlassPalette.current
     val mine = message.role == "user"
+    val context = LocalContext.current
+    val container = appContainer()
     val translation = rememberTranslationUi(com.cleo.cleos.data.TranslationKey(false, message.id),
         com.cleo.cleos.data.MessageTranslationRules.stamp(message))
     val glow by animateColorAsState(if (highlighted) palette.accent.copy(alpha = 0.14f) else Color.Transparent, label = "found")
@@ -1443,163 +1667,416 @@ private fun MessageBubble(
         }
     }.joinToString("\n") }
     val reactions = remember(message.reactions) { MessageReactions.decode(message.reactions) }
+    // The person's own thinking, written before sending, so it belongs above the bubble.
+    val innerThought = remember(message.userThought) {
+        if (message.role == "user") UserThoughts.decode(message.userThought) else null
+    }
+    // A `/resume` sent to the gateway: it belongs in the chat as the action it was, not as words.
+    val resume = remember(message.content, mine) {
+        if (mine) ResumeLine.of(message.content) else null
+    }
     val usage = remember(message.usage, showTokenUsage) {
         if (showTokenUsage && message.role == "assistant") MessageUsages.decode(message.usage) else null
+    }
+
+    /** My own face on a block of my message that wears it; otherwise the room it keeps. */
+    @Composable
+    fun MyFace(worn: Boolean) {
+        if (faces == null) return
+        if (worn) {
+            Spacer(Modifier.width(AvatarGap))
+            Avatar(faces.me.file, faces.me.letter, AvatarSize,
+                Modifier.pattable(ai = false), LocalAvatarShape.current, faces.me.frame)
+        } else {
+            Spacer(Modifier.width(AvatarSlot))
+        }
+    }
+
+    /** One block of the TA's message: the face's room, and the face itself on the last block. */
+    @Composable
+    fun AiBlock(worn: Boolean, content: @Composable () -> Unit) {
+        Row(verticalAlignment = Alignment.Top) {
+            if (faces != null) {
+                if (worn) {
+                    Avatar(faces.ai.file, faces.ai.letter, AvatarSize,
+                        Modifier.pattable(ai = true), LocalAvatarShape.current, faces.ai.frame)
+                    Spacer(Modifier.width(AvatarGap))
+                } else {
+                    Spacer(Modifier.width(AvatarSlot))
+                }
+            }
+            content()
+        }
+    }
+
+    /** What was said: a voice, a `/resume`, or the words and stickers, each after the pictures. */
+    @Composable
+    fun Said() {
+        if (audio != null) {
+            VoiceBubble(
+                audio = audio,
+                mine = mine,
+                playing = playingFile == audio.file,
+                transcript = message.content,
+                transcribing = transcribing,
+                expanded = voiceExpanded,
+                onClick = { onPlay(audio.file) },
+                onLongClick = { menu = true },
+            )
+        } else if (resume != null && pictures.isEmpty()) {
+            ResumeCard(resume, Modifier.widthIn(max = bubbleMaxWidth())) { menu = true }
+        } else {
+            pieces.forEach { piece ->
+                when (piece) {
+                    // A sticker stands on its own, outside any bubble, as chat apps draw them.
+                    is StickerText.Piece.Sticker -> StickerView(piece.sticker) { menu = true }
+                    is StickerText.Piece.Unavailable -> UnavailableSticker(piece.name) { menu = true }
+                    is StickerText.Piece.Words -> ChatBubbleSurface(
+                        modifier = Modifier
+                            .widthIn(max = bubbleMaxWidth())
+                            .combinedClickable(
+                                interactionSource = null,
+                                indication = null,
+                                onClick = {},
+                                onLongClick = { menu = true },
+                            ),
+                        mine = mine,
+                    ) { bubbleInk ->
+                        MessageText(
+                            piece.text,
+                            color = bubbleInk,
+                            style = LocalChatType.current.body,
+                            narration = message.role == "assistant",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** A post from the feed, forwarded as a card. */
+    @Composable
+    fun Shared() {
+        if (shared != null) FeedShareCard(shared, Modifier.widthIn(max = bubbleMaxWidth()), onLongClick = { menu = true }, onOpenImage = onOpenImage)
+    }
+
+    /** What sits under what was said: the message answered, and the reactions to it. */
+    @Composable
+    fun Trail() {
+        // The message this one answers, under it like in WeChat; a tap finds it.
+        if (quote != null) QuoteBox(quote, quoteTitle, onOpenQuote)
+        if (reactions.isNotEmpty()) ReactionChips(reactions, reactionAvatar, reactionLetter, { menu = true }, LocalAvatarShape.current, reactionFrame)
+    }
+
+    /** Whether anything of the message itself is drawn beside a face, or the error line is all there is. */
+    val hasBodyBlocks = message.letterId != null || pictures.isNotEmpty() || shared != null || audio != null ||
+        (resume != null && pictures.isEmpty()) || pieces.isNotEmpty()
+
+    /** 报错单独成一行（404/400、已停止、语音转写失败等），与气泡正文对齐，不压到头像位。 */
+    @Composable
+    fun ErrorCapsule() {
+        val error = message.error ?: return
+        // On its own capsule: this line sits between bubbles, i.e. straight on the
+        // wallpaper, and red text over a dark photo is unreadable.
+        GlassSurface(
+            modifier = Modifier.padding(top = 4.dp).widthIn(max = bubbleMaxWidth()),
+            style = palette.notice,
+            shape = GlassShape.Rounded(14.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    error,
+                    color = if (error == ChatRepository.STOPPED) palette.contentSecondary else palette.error,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                // A reply that failed is asked again; a voice message that wasn't transcribed, transcribed again.
+                if (canRetry && (!mine || audio != null)) {
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "重试",
+                        color = palette.accentContent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.combinedClickable(onClick = if (mine) onRetryVoice else onRetry),
+                    )
+                }
+                if (message.content.isEmpty()) {
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "删除",
+                        color = palette.contentSecondary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.combinedClickable(onClick = onDelete),
+                    )
+                }
+            }
+        }
     }
 
     Row(
         Modifier.fillMaxWidth().background(glow, RoundedCornerShape(18.dp)),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Top,
     ) {
-        // Without its face, the bubble still keeps the face's room: a run lines up.
-        if (faces != null && !mine) {
-            if (showFace) {
-                Avatar(faces.ai.file, faces.ai.letter, AvatarSize, Modifier.pattable(ai = true))
-                Spacer(Modifier.width(AvatarGap))
-            } else {
-                Spacer(Modifier.width(AvatarSlot))
-            }
-        }
         Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+            // On my side the thought was written before the words, so it stands above the message and
+            // ends where the message ends: the face's room beside it is left empty, as the TA's
+            // thought starts where their words start.
+            if (mine) innerThought?.let {
+                UserThoughtCard(it, bubbleMaxWidth(), Modifier.align(Alignment.End).padding(end = if (faces != null) AvatarSlot else 0.dp))
+            }
             // One menu for the whole message, so a message that is only pictures has one too.
             Box {
-                Column(
-                    modifier = if (onVersions == null) Modifier else if (mine) Modifier.padding(start = 36.dp)
-                    else Modifier.padding(end = 36.dp),
-                    horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (message.letterId != null) {
-                        if (letter != null) com.cleo.cleos.ui.letters.LetterEnvelope(letter,
-                            letterSenderName, onClick = onOpenLetter, onLongClick = { menu = true })
-                        else Text("信件暂时不可用", color = palette.contentSecondary)
+                if (mine && pictures.isNotEmpty()) {
+                    // A photo sent together with words is still two things to look at, so it is drawn
+                    // as two blocks, each with its own face: the photo, then the words under it, the
+                    // way they would stand had they been sent apart. With a face only on the last of
+                    // a run, the words are the last, and the photo above them goes without one.
+                    Column(
+                        modifier = if (onVersions == null) Modifier else Modifier.padding(start = 36.dp),
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        // Whether there is anything said under the photo.
+                        val spoken = audio != null || pieces.isNotEmpty()
+                        Row(verticalAlignment = Alignment.Top) {
+                            PictureGroup(pictures, onLongPress = { menu = true }, chipFirst = true, faceAfter = faces != null)
+                            MyFace(faceEach || (showFace && !spoken))
+                        }
+                        if (spoken) {
+                            Row(verticalAlignment = Alignment.Top) {
+                                Said()
+                                MyFace(showFace)
+                            }
+                        }
+                        Column(
+                            Modifier.padding(end = AvatarSlot),
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Shared()
+                            Trail()
+                        }
                     }
-                    if (pictures.isNotEmpty()) {
-                        PictureGroup(pictures, onOpen = onOpenImage, onLongPress = { menu = true })
+                } else if (mine && shared != null) {
+                    // A forwarded post: the card is the body of the message; the caption above it and
+                    // what follows end where the card ends.
+                    Column(
+                        modifier = if (onVersions == null) Modifier else Modifier.padding(start = 36.dp),
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Column(
+                            Modifier.padding(end = AvatarSlot),
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Said()
+                        }
+                        Row(verticalAlignment = Alignment.Top) {
+                            Shared()
+                            MyFace(showFace)
+                        }
+                        Column(
+                            Modifier.padding(end = AvatarSlot),
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Trail()
+                        }
                     }
-                    if (audio != null) {
-                        VoiceBubble(
-                            audio = audio,
-                            mine = mine,
-                            playing = playingFile == audio.file,
-                            transcript = message.content,
-                            transcribing = transcribing,
-                            expanded = voiceExpanded,
-                            onClick = { onPlay(audio.file) },
-                            onLongClick = { menu = true },
-                        )
-                    } else {
-                        pieces.forEach { piece ->
-                            when (piece) {
-                                // A sticker stands on its own, outside any bubble, as chat apps draw them.
-                                is StickerText.Piece.Sticker -> StickerView(piece.sticker) { menu = true }
-                                is StickerText.Piece.Unavailable -> UnavailableSticker(piece.name) { menu = true }
-                                is StickerText.Piece.Words -> ChatBubbleSurface(
-                                    modifier = Modifier
-                                        .widthIn(max = bubbleMaxWidth())
-                                        .combinedClickable(
-                                            interactionSource = null,
-                                            indication = null,
-                                            onClick = {},
-                                            onLongClick = { menu = true },
-                                        ),
-                                    mine = mine,
-                                ) { bubbleInk ->
-                                    MessageText(
-                                        piece.text,
-                                        color = bubbleInk,
-                                        style = LocalChatType.current.body,
-                                        narration = message.role == "assistant",
-                                    )
+                } else if (!mine) {
+                    // The TA's message is drawn block by block (a letter, pictures, what was said,
+                    // a shared card). The face belongs on the last block only, the way a bubble of
+                    // words and the words under it are one message ending there.
+                    val saidParts = when {
+                        audio != null -> 1
+                        resume != null && pictures.isEmpty() -> 1
+                        else -> pieces.size
+                    }
+                    val blockTotal = (if (message.letterId != null) 1 else 0) +
+                        (if (pictures.isNotEmpty()) 1 else 0) +
+                        (if (shared != null) 1 else 0) + saidParts
+                    var blockAt = 0
+                    Column(
+                        modifier = if (onVersions == null) Modifier else Modifier.padding(end = 36.dp),
+                        horizontalAlignment = Alignment.Start,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (message.letterId != null) {
+                            blockAt += 1
+                            val worn = showFace && blockAt == blockTotal
+                            AiBlock(worn) {
+                                if (letter != null) com.cleo.cleos.ui.letters.LetterEnvelope(letter,
+                                    letterSenderName, onClick = onOpenLetter, onLongClick = { menu = true })
+                                else Text("信件暂时不可用", color = palette.contentSecondary)
+                            }
+                        }
+                        if (pictures.isNotEmpty()) {
+                            blockAt += 1
+                            val worn = showFace && blockAt == blockTotal
+                            AiBlock(worn) {
+                                PictureGroup(pictures, onLongPress = { menu = true }, chipFirst = false, faceAfter = false)
+                            }
+                        }
+                        if (audio != null) {
+                            blockAt += 1
+                            val worn = showFace && blockAt == blockTotal
+                            AiBlock(worn) {
+                                VoiceBubble(
+                                    audio = audio,
+                                    mine = false,
+                                    playing = playingFile == audio.file,
+                                    transcript = message.content,
+                                    transcribing = transcribing,
+                                    expanded = voiceExpanded,
+                                    onClick = { onPlay(audio.file) },
+                                    onLongClick = { menu = true },
+                                )
+                            }
+                        } else if (resume != null && pictures.isEmpty()) {
+                            blockAt += 1
+                            val worn = showFace && blockAt == blockTotal
+                            AiBlock(worn) {
+                                ResumeCard(resume, Modifier.widthIn(max = bubbleMaxWidth())) { menu = true }
+                            }
+                        } else {
+                            pieces.forEach { piece ->
+                                blockAt += 1
+                                val worn = showFace && blockAt == blockTotal
+                                when (piece) {
+                                    is StickerText.Piece.Sticker -> AiBlock(worn) {
+                                        StickerView(piece.sticker) { menu = true }
+                                    }
+                                    is StickerText.Piece.Unavailable -> AiBlock(worn) {
+                                        UnavailableSticker(piece.name) { menu = true }
+                                    }
+                                    is StickerText.Piece.Words -> AiBlock(worn) {
+                                        ChatBubbleSurface(
+                                            modifier = Modifier
+                                                .widthIn(max = bubbleMaxWidth())
+                                                .combinedClickable(
+                                                    interactionSource = null,
+                                                    indication = null,
+                                                    onClick = {},
+                                                    onLongClick = { menu = true },
+                                                ),
+                                            mine = false,
+                                        ) { bubbleInk ->
+                                            MessageText(
+                                                piece.text,
+                                                color = bubbleInk,
+                                                style = LocalChatType.current.body,
+                                                narration = message.role == "assistant",
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
+                        if (shared != null) {
+                            blockAt += 1
+                            val worn = showFace && blockAt == blockTotal
+                            AiBlock(worn) { Shared() }
+                        }
+                        Trail()
                     }
-                    if (shared != null) FeedShareCard(shared, Modifier.widthIn(max = bubbleMaxWidth()), onLongClick = { menu = true }, onOpenImage = onOpenImage)
-                    // The message this one answers, under it like in WeChat; a tap finds it.
-                    if (quote != null) QuoteBox(quote, quoteTitle, onOpenQuote)
-                    if (reactions.isNotEmpty()) ReactionChips(reactions, reactionAvatar, reactionLetter) { menu = true }
-                }
-                onVersions?.let {
-                    ChatVersionButton(Modifier.align(if (mine) Alignment.TopStart else Alignment.TopEnd), it)
-                }
-                val actions = buildList {
-                    if (audio != null && (!transcribing || voiceExpanded)) {
-                        add(MessageMenuAction(if (voiceExpanded) "收起文字" else "语音转文字") {
-                            voiceExpanded = !voiceExpanded
-                            if (voiceExpanded && message.content.isBlank() && !transcribing) onVoiceText()
-                        })
+                } else {
+                    // My own message, mirrored: the face's top edge lines up with the top of the
+                    // words, so beside one line it sits level with them, and beside a tall picture
+                    // it stands at the picture's top corner.
+                    Row(verticalAlignment = Alignment.Top) {
+                        Column(
+                            modifier = if (onVersions == null) Modifier else Modifier.padding(start = 36.dp),
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (message.letterId != null) {
+                                if (letter != null) com.cleo.cleos.ui.letters.LetterEnvelope(letter,
+                                    letterSenderName, onClick = onOpenLetter, onLongClick = { menu = true })
+                                else Text("信件暂时不可用", color = palette.contentSecondary)
+                            }
+                            if (pictures.isNotEmpty()) {
+                                PictureGroup(pictures, onLongPress = { menu = true }, chipFirst = true, faceAfter = faces != null)
+                            }
+                            Said()
+                            Shared()
+                            Trail()
+                        }
+                        MyFace(showFace)
                     }
-                    if (words.isNotBlank()) add(MessageMenuAction("复制") {
-                        scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("message", words))) }
-                    })
-                    if (words.isNotBlank()) add(MessageMenuAction("选择文字") { selectingText = true })
-                    if (translationEnabled && translation != null) add(MessageMenuAction("翻译") { translation.open.value = true })
-                    onEdit?.let { add(MessageMenuAction("编辑", it)) }
-                    onVersions?.let { add(MessageMenuAction("消息版本", it)) }
-                    if (!mine && message.error == null && audio == null && words.isNotBlank())
-                        add(MessageMenuAction(if (playingFile == readingMark(message.id)) "停止朗读" else "朗读") { onRead(words) })
-                    if (message.error == null && MessageQuotes.of(message) != null) add(MessageMenuAction("引用", onQuote))
-                    if (!mine && canRetry && message.letterId == null) add(MessageMenuAction("重新回答", onRetry))
-                    if (FavoriteContent.eligible(message)) {
-                        add(MessageMenuAction("收藏", onFavorite)); add(MessageMenuAction("多选", onSelect))
-                    }
-                    add(MessageMenuAction("删除", onDelete))
                 }
-                MessageActionMenu(menu, { menu = false }, actions,
-                    if (!mine && message.error == null) reactions.map { it.emoji }.toSet() else null, onReact)
-                if (selectingText) SelectMessageTextDialog(words, LocalChatType.current.body) { selectingText = false }
             }
-            MessageTranslation(translation)
-            if (usage != null) TokenUsageLine(usage, message.id)
+            // 译文、用量、报错都与气泡正文对齐：TA 侧让开头像位，我的侧让开右侧头像位。
+            val tailStart = if (!mine && faces != null) AvatarSlot else 0.dp
+            val tailEnd = if (mine && faces != null) AvatarSlot else 0.dp
+            onVersions?.let {
+                ChatVersionButton(Modifier.align(if (mine) Alignment.End else Alignment.Start)
+                    .padding(start = tailStart, end = tailEnd), it)
+            }
+            val actions = buildList {
+                if (audio != null && (!transcribing || voiceExpanded)) {
+                    add(MessageMenuAction(if (voiceExpanded) "收起文字" else "语音转文字") {
+                        voiceExpanded = !voiceExpanded
+                        if (voiceExpanded) {
+                            if (!mine) onVoiceTranscriptViewed(message.id)
+                            if (message.content.isBlank() && !transcribing) onVoiceText()
+                        }
+                    })
+                }
+                if (words.isNotBlank()) add(MessageMenuAction("复制") {
+                    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("message", words))) }
+                })
+                if (pictures.isNotEmpty()) add(MessageMenuAction("保存图片") {
+                    scope.launch {
+                        val saved = pictures.count { GallerySaver.save(context, container.images.file(it.file)) }
+                        android.widget.Toast.makeText(context,
+                            when {
+                                saved == pictures.size -> "已保存到相册"
+                                saved > 0 -> "已保存 $saved 张，其余没保存成功"
+                                else -> "保存失败"
+                            },
+                            android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                })
+                if (words.isNotBlank()) add(MessageMenuAction("选择文字") { selectingText = true })
+                if (translationEnabled && translation != null) add(MessageMenuAction("翻译") { translation.openAfterMenu(scope) })
+                onEdit?.let { add(MessageMenuAction("编辑", it)) }
+                onVersions?.let { add(MessageMenuAction("消息版本", it)) }
+                if (!mine && message.error == null && audio == null && words.isNotBlank())
+                    add(MessageMenuAction(if (playingFile == readingMark(message.id)) "停止朗读" else "朗读") { onRead(words) })
+                if (message.error == null && MessageQuotes.of(message) != null) add(MessageMenuAction("引用", onQuote))
+                if (!mine && canRetry && message.letterId == null) add(MessageMenuAction("重新回答", onRetry))
+                if (FavoriteContent.eligible(message)) {
+                    add(MessageMenuAction("收藏", onFavorite)); add(MessageMenuAction("多选", onSelect))
+                }
+                add(MessageMenuAction("删除", onDelete))
+            }
+            MessageActionMenu(menu, { menu = false }, actions,
+                if (!mine && message.error == null) reactions.map { it.emoji }.toSet() else null, onReact)
+            if (selectingText) SelectMessageTextDialog(words, LocalChatType.current.body) { selectingText = false }
+            Box(Modifier.padding(start = tailStart, end = tailEnd)) { MessageTranslation(translation) }
+            if (usage != null) TokenUsageLine(usage, message.id, Modifier.padding(start = tailStart))
             val error = message.error
             if (error != null) {
-                // On its own capsule: this line sits between bubbles, i.e. straight on the
-                // wallpaper, and red text over a dark photo is unreadable.
-                GlassSurface(
-                    modifier = Modifier.padding(top = 4.dp).widthIn(max = bubbleMaxWidth()),
-                    style = palette.notice,
-                    shape = GlassShape.Rounded(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            error,
-                            color = if (error == ChatRepository.STOPPED) palette.contentSecondary else palette.error,
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        // A reply that failed is asked again; a voice message that wasn't transcribed, transcribed again.
-                        if (canRetry && (!mine || audio != null)) {
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                "重试",
-                                color = palette.accentContent,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.combinedClickable(onClick = if (mine) onRetryVoice else onRetry),
-                            )
+                if (!mine && faces != null && !hasBodyBlocks) {
+                    // 只有一行报错的消息也带头像：脸在左，胶囊缩进到正文列，与普通气泡对齐。
+                    Row(verticalAlignment = Alignment.Top) {
+                        if (showFace) {
+                            Avatar(faces.ai.file, faces.ai.letter, AvatarSize,
+                                Modifier.pattable(ai = true), LocalAvatarShape.current, faces.ai.frame)
+                            Spacer(Modifier.width(AvatarGap))
+                        } else {
+                            Spacer(Modifier.width(AvatarSlot))
                         }
-                        if (message.content.isEmpty()) {
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                "删除",
-                                color = palette.contentSecondary,
-                                fontSize = 13.sp,
-                                modifier = Modifier.combinedClickable(onClick = onDelete),
-                            )
-                        }
+                        ErrorCapsule()
                     }
+                } else {
+                    Box(Modifier.padding(start = tailStart, end = tailEnd)) { ErrorCapsule() }
                 }
-            }
-        }
-        if (faces != null && mine) {
-            if (showFace) {
-                Spacer(Modifier.width(AvatarGap))
-                Avatar(faces.me.file, faces.me.letter, AvatarSize, Modifier.pattable(ai = false))
-            } else {
-                Spacer(Modifier.width(AvatarSlot))
             }
         }
     }
@@ -1690,64 +2167,23 @@ private fun RecordingPill(
     }
 }
 
-/**
- * Pictures sent with a message, outside the bubble: a glass pane behind a photo would only
- * blur its edges. One picture keeps its shape; several become a grid of squares.
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-internal fun PictureGroup(pictures: List<MessageImage>, onOpen: (String) -> Unit, onLongPress: () -> Unit) {
-    val c = appContainer()
-    val maxWidth = minOf(bubbleMaxWidth(), 240.dp)
-    fun Modifier.picture(file: String) = clip(RoundedCornerShape(18.dp)).combinedClickable(
-        onClick = { onOpen(file) },
-        onLongClick = onLongPress,
-    )
-    if (pictures.size == 1) {
-        val p = pictures[0]
-        val ratio = (p.width.toFloat() / p.height.coerceAtLeast(1)).coerceIn(0.6f, 1.8f)
-        AsyncImage(
-            model = c.images.file(p.file),
-            contentDescription = "图片",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                // A tall photo is held to a height, so one picture doesn't fill the screen.
-                .width(minOf(maxWidth, MaxPictureHeight * ratio))
-                .aspectRatio(ratio)
-                .picture(p.file),
-        )
-    } else {
-        val cell = (maxWidth - 4.dp) / 2
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            pictures.chunked(2).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    row.forEach { p ->
-                        AsyncImage(
-                            model = c.images.file(p.file),
-                            contentDescription = "图片",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(cell).picture(p.file),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
 /** Shares the actual stored files, alongside their tool result rather than interrupting the API tool chain. */
 @Composable
-private fun ToolPictureCard(pictures: List<MessageImage>, onOpen: (String) -> Unit, onLongPress: () -> Unit) {
+private fun ToolPictureCard(pictures: List<MessageImage>, showFace: Boolean = true, onLongPress: () -> Unit) {
     val faces = LocalFaces.current
     val palette = LocalGlassPalette.current
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
         if (faces != null) {
-            Avatar(faces.ai.file, faces.ai.letter, AvatarSize)
-            Spacer(Modifier.width(AvatarGap))
+            if (showFace) {
+                Avatar(faces.ai.file, faces.ai.letter, AvatarSize, Modifier.pattable(ai = true), shape = LocalAvatarShape.current, frame = faces.ai.frame)
+                Spacer(Modifier.width(AvatarGap))
+            } else {
+                Spacer(Modifier.width(AvatarSlot))
+            }
         }
         GlassSurface(shape = GlassShape.Rounded(22.dp), contentPadding = PaddingValues(10.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PictureGroup(pictures, onOpen, onLongPress)
+                PictureGroup(pictures, onLongPress)
                 Text("来自 " + pictures.mapNotNull { it.source }.distinct().joinToString("、").ifBlank { "外部服务" },
                     modifier = Modifier.widthIn(max = minOf(bubbleMaxWidth(), 240.dp)),
                     color = palette.contentSecondary, fontSize = 12.sp, lineHeight = 17.sp)
@@ -1776,7 +2212,7 @@ private fun LiveBubble(live: StreamingReply, aiName: String, onAnswer: (ChatRepo
         if (live.text.isNotEmpty() || (live.activity == null && live.asking == null)) {
             Row {
                 if (faces != null) {
-                    Avatar(faces.ai.file, faces.ai.letter, AvatarSize)
+                    Avatar(faces.ai.file, faces.ai.letter, AvatarSize, shape = LocalAvatarShape.current, frame = faces.ai.frame)
                     Spacer(Modifier.width(AvatarGap))
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -2200,6 +2636,13 @@ private fun ChatInputBar(
     onDrawer: () -> Unit = {},
     onFieldFocus: () -> Unit = {},
     drawer: @Composable () -> Unit = {},
+    thought: UserThought = UserThought(),
+    onThought: () -> Unit = {},
+    /** Puts `/resume` in front of whatever is typed, for a window change without the typing. */
+    onResume: () -> Unit = {},
+    /** 手动总结：现在就把说过的整理进前情提要；[summarizing] 时按钮显示「整理中」。 */
+    onSummarize: () -> Unit = {},
+    summarizing: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalGlassPalette.current
@@ -2210,12 +2653,32 @@ private fun ChatInputBar(
         !canSend && !editing -> ChatComposerAction.Mic
         else -> ChatComposerAction.Send
     }
-    ChatComposer(backdrop, type, text, onTextChange, focus, action,
-        onAction = if (action == ChatComposerAction.Stop) onStop else onSend,
-        onLeading = onExtras, leadingIcon = if (extrasOpen) Icons.Rounded.Close else Icons.Rounded.Add,
+    // Streaming rebuilds this whole screen many times a second. Keep the field's callbacks
+    // identical across those recompositions so typing and tapping never wait on a new lambda.
+    val textChangedNow by rememberUpdatedState(onTextChange)
+    val stopNow by rememberUpdatedState(onStop)
+    val sendNow by rememberUpdatedState(onSend)
+    val extrasNow by rememberUpdatedState(onExtras)
+    val fieldFocusNow by rememberUpdatedState(onFieldFocus)
+    val drawerNow by rememberUpdatedState(onDrawer)
+    val voiceStartNow by rememberUpdatedState(onVoiceStart)
+    val voiceMoveNow by rememberUpdatedState(onVoiceMove)
+    val voiceEndNow by rememberUpdatedState(onVoiceEnd)
+    val actionNow by rememberUpdatedState(action)
+    val stableTextChange: (String) -> Unit = remember { { value -> textChangedNow(value) } }
+    val stableAction: () -> Unit = remember { { if (actionNow == ChatComposerAction.Stop) stopNow() else sendNow() } }
+    val stableLeading: () -> Unit = remember { { extrasNow() } }
+    val stableFieldFocus: () -> Unit = remember { { fieldFocusNow() } }
+    val stableDrawer: () -> Unit = remember { { drawerNow() } }
+    val stableVoiceStart: () -> Boolean = remember { { voiceStartNow() } }
+    val stableVoiceMove: (Boolean) -> Unit = remember { { value -> voiceMoveNow(value) } }
+    val stableVoiceEnd: (Boolean) -> Unit = remember { { value -> voiceEndNow(value) } }
+    ChatComposer(backdrop, type, text, stableTextChange, focus, action,
+        onAction = stableAction,
+        onLeading = stableLeading, leadingIcon = if (extrasOpen) Icons.Rounded.Close else Icons.Rounded.Add,
         leadingLabel = "更多功能", leadingExpanded = extrasOpen, leadingEnabled = !editing,
-        readOnly = editing && busy, onFieldFocus = onFieldFocus,
-        drawerOpen = drawerOpen, onDrawer = onDrawer, drawerEnabled = !editing,
+        readOnly = editing && busy, onFieldFocus = stableFieldFocus,
+        drawerOpen = drawerOpen, onDrawer = stableDrawer, drawerEnabled = !editing,
         actionEnabled = when (action) {
             ChatComposerAction.Send -> sendEnabled && canSend && !attaching
             ChatComposerAction.Mic -> !attaching
@@ -2226,11 +2689,40 @@ private fun ChatInputBar(
             ChatComposerAction.Stop -> "停止"
             ChatComposerAction.Send -> if (editing) "修改并重新回答" else "发送"
         },
-        recording = recording, onVoiceStart = onVoiceStart, onVoiceMove = onVoiceMove, onVoiceEnd = onVoiceEnd,
+        recording = recording, onVoiceStart = stableVoiceStart, onVoiceMove = stableVoiceMove, onVoiceEnd = stableVoiceEnd,
         modifier = modifier) {
+        // Something is already written for the TA: say so above the field, and let it be changed
+        // or dropped without opening the sheet again.
+        if (thought.hasSomething) {
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 8.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(palette.content.copy(alpha = 0.06f))
+                .clickable(onClick = onThought)
+                .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Psychology, contentDescription = null,
+                    tint = palette.contentSecondary, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("想了想 · ${UserThoughts.preview(thought)}", color = palette.contentSecondary,
+                    fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                Text("修改", color = palette.accentContent, fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 6.dp))
+            }
+        }
         if (extrasOpen) FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(enabled = attachments.size < MAX_ATTACHMENTS && !attaching, onClick = { onExtras(); onPick() }) {
                 Icon(Icons.Rounded.AddPhotoAlternate, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("图片")
+            }
+            TextButton(onClick = { onExtras(); onThought() }) {
+                Icon(Icons.Rounded.Psychology, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("想法")
+            }
+            TextButton(onClick = { onExtras(); onResume() }) {
+                Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("换窗")
+            }
+            TextButton(enabled = !summarizing, onClick = { onExtras(); onSummarize() }) {
+                Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
+                Text(if (summarizing) "整理中…" else "总结")
             }
             TextButton(onClick = onWriteLetter) {
                 Icon(Icons.Rounded.MailOutline, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("写信")

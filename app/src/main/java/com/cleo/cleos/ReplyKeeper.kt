@@ -45,7 +45,13 @@ class ReplyKeeper : Service() {
                     kotlinx.coroutines.flow.combine(container.chat.working, container.groupChat.working) { private, groups -> private.isEmpty() && groups.isEmpty() }
                         .first { it }
                 }
-                withContext(Dispatchers.Main) { done() }
+                withContext(Dispatchers.Main) {
+                    // The reply just landed: let the chip read "N 条新消息" for a few seconds before
+                    // the foreground notification goes away. Falls back to plain stop if none was noted.
+                    val shown = container.notifier.showFinished()
+                    if (shown) kotlinx.coroutines.delay(DONE_HOLD_MS)
+                    done()
+                }
             }
         }
         return START_NOT_STICKY
@@ -68,6 +74,8 @@ class ReplyKeeper : Service() {
     companion object {
         private const val ID = 7
         private const val LIMIT_MS = 10 * 60_000L
+        /** How long the "N 条新消息" done state lingers before the reply chip disappears. */
+        private const val DONE_HOLD_MS = 4_000L
 
         /**
          * A reply is under way ([ChatRepository.working]). Called from the app's own wiring, while

@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.cleo.cleos.ui.common.GlassDialog
 import com.cleo.cleos.data.WorldSerialData
 import com.cleo.cleos.data.WorldSerials
 import com.cleo.cleos.data.db.*
@@ -104,13 +105,22 @@ internal fun NotebookSerialEditor(owner: CompanionEntity, draft: NotebookSerialD
             }
         }
     }
-    if (discarding) AlertDialog(onDismissRequest = { discarding = false }, title = { Text("放弃这次整理？") },
-        text = { Text("未保存的名称和章节调整会丢弃，原文和已保存目录保持。") },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("放弃修改") } },
-        dismissButton = { TextButton(onClick = { discarding = false }) { Text("继续整理") } })
-    if (dissolving) AlertDialog(onDismissRequest = { if (!draft.saving) dissolving = false }, title = { Text("解散这本连载？") },
-        text = { Text("只移除名称和归册关系，所有篇目原文都会回到散页。") },
-        confirmButton = { TextButton(enabled = !draft.saving, onClick = {
+    if (discarding) GlassDialog(
+        onDismissRequest = { discarding = false },
+        title = "放弃这次整理？",
+        message = "未保存的名称和章节调整会丢弃，原文和已保存目录保持。",
+        confirmLabel = "放弃修改",
+        dismissLabel = "继续整理",
+        onConfirm = onDismiss,
+    )
+    if (dissolving) GlassDialog(
+        onDismissRequest = { if (!draft.saving) dissolving = false },
+        title = "解散这本连载？",
+        message = "只移除名称和归册关系，所有篇目原文都会回到散页。",
+        confirmLabel = "仅解散目录",
+        danger = true,
+        confirmEnabled = !draft.saving,
+        onConfirm = {
             draft.saving = true
             scope.launch {
                 try { repository.dissolve(owner, requireNotNull(draft.before)); onSaved(0) }
@@ -118,8 +128,8 @@ internal fun NotebookSerialEditor(owner: CompanionEntity, draft: NotebookSerialD
                 catch (_: Exception) { draft.error = "连载已经变化，尚未解散，请重新打开整理。"; dissolving = false }
                 finally { draft.saving = false }
             }
-        }) { Text("仅解散目录", color = p.error) } },
-        dismissButton = { TextButton(enabled = !draft.saving, onClick = { dissolving = false }) { Text("取消") } })
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

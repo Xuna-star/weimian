@@ -3,6 +3,7 @@ package com.cleo.cleos.ai
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -53,7 +54,16 @@ data class ApiMessage(
 )
 
 /** Where to send a conversation. [baseUrl] may or may not already end in /chat/completions. */
-data class ApiEndpoint(val baseUrl: String, val apiKey: String, val model: String) {
+data class ApiEndpoint(
+    val baseUrl: String,
+    val apiKey: String,
+    val model: String,
+    /**
+     * The Serein window this request belongs to, sent as `X-Serein-Window-ID`. Null for every
+     * endpoint that is not a windowed gateway conversation, and then no such header is sent.
+     */
+    val windowId: String? = null,
+) {
     /** The address as written, with the one trailing thing people leave on taken off. */
     private val base: String get() = baseUrl.trim().trimEnd('/').removeSuffix("/chat/completions")
 
@@ -225,8 +235,45 @@ class ChatClient(
     private val http: OkHttpClient,
     private val diagnostic: (String) -> Unit = { Log.i("CleosTools", it) },
     private val prepare: suspend (Request, String) -> Request = { request, _ -> request },
+    /**
+     * The one extra header to send with chat requests, read at the time of the request so a
+     * change in settings takes effect at once. Null or a blank name sends nothing extra.
+     */
+    private val customHeader: suspend () -> Pair<String, String>? = { null },
+    /**
+     * The room a reply is given, read at the time of the request from the model's stated window;
+     * 0 states nothing and lets the service decide (see [OutputLimit]).
+     */
+    private val replyRoom: suspend () -> Int = { 0 },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+
+    /**
+     * Adds the configured extra header beside Authorization. OkHttp rejects a header name or
+     * value with a newline or other control characters, and a name that is blank means the
+     * person left it unset — so an unusable pair is dropped rather than thrown: the request
+     * still goes out, just without the header.
+     *
+     * The headers this app sets itself are never overwritten. Naming one of them here would
+     * silently replace the API key or the streaming request with whatever was typed, and the
+     * failure would look like the service's, not like a typo in a settings field.
+     */
+    private suspend fun withCustomHeader(builder: Request.Builder): Request.Builder {
+        val pair = customHeader() ?: return builder
+        val name = pair.first.trim()
+        val value = pair.second
+        if (name.isEmpty() || value.isBlank()) return builder
+        if (RESERVED_HEADERS.any { it.equals(name, ignoreCase = true) }) {
+            diagnostic("customHeader=rejected reason=reserved_name")
+            return builder
+        }
+        if (name.any { ch -> ch <= ' ' || ch == '\u007f' } ||
+            value.any { ch -> ch == '\n' || ch == '\r' || ch == '\u0000' }) {
+            diagnostic("customHeader=rejected reason=illegal_characters")
+            return builder
+        }
+        return builder.header(name, value)
+    }
 
     /**
      * Endpoints (address and model) that turned down being told not to think, in this run of the
@@ -236,6 +283,22 @@ class ChatClient(
 
     /** Endpoints that turned down stream_options (asking for token counts), in this run of the app. */
     private val refusesUsage = ConcurrentHashMap.newKeySet<String>()
+
+    /** Endpoints that turned down being told how long a reply may be, in this run of the app. */
+    private val refusesLimit = ConcurrentHashMap.newKeySet<String>()
+
+    /** The output limit in force for an endpoint: what its window allows, less after a refusal. */
+    private val outputLimits = ConcurrentHashMap<String, Int>()
+
+    /**
+     * How far down [ChatShape]'s ladder an endpoint had to be walked, in this run of the app.
+     *
+     * A relay that translates the request into another provider's format can turn the whole
+     * thing down over one part of the OpenAI shape, and say only that "the upstream rejected
+     * the request" — no field, no part. Stepping down one rung and asking again is the only
+     * reading of that answer that leads anywhere; once a rung works, it is kept.
+     */
+    private val shapes = ConcurrentHashMap<String, Int>()
 
     /**
      * [thinking]: ask the model to think first (see [requestBody]). Without it, a model that thinks
@@ -256,24 +319,44 @@ class ChatClient(
         val key = endpoint.chatUrl + "|" + endpoint.model
         val always = Thinking.thinksAlways(endpoint.model)
         var requestTools = tools
+        var shape = shapes[key] ?: ChatShape.FULL
+        // What actually goes on the wire: below [ChatShape.FLAT] the tool turns are only words,
+        // and at [ChatShape.BARE] the history is gone except for the last thing said.
+        fun wire(): List<ApiMessage> = when {
+            shape >= ChatShape.BARE -> ChatShape.bare(messages)
+            shape >= ChatShape.FLAT -> ChatShape.flatToolTurn(messages)
+            else -> messages
+        }
+        // Null once the service has turned every value down: its own default applies then.
+        suspend fun limit(): Int? {
+            if (key in refusesLimit) return null
+            val known = outputLimits[key] ?: replyRoom().also { outputLimits[key] = it }
+            return known.takeIf { it > 0 }
+        }
         suspend fun request(to: ApiEndpoint, off: Boolean): Call {
             val body = requestBody(
-                to.model, messages, requestTools,
+                to.model, wire(), requestTools,
                 thinking = if (thinking) true else if (off && !always) false else null,
                 effort = if (off && always) Thinking.LITTLE else null,
                 includeUsage = key !in refusesUsage,
+                maxTokens = limit(),
+                shape = shape,
             )
             trace("route=${com.cleo.cleos.diagnostics.ToolDiagnosticStore.fingerprint(to.chatUrl)} " + ChatCompatibility.diagnostic(body))
-            return http.newCall(
-            prepare(Request.Builder()
+            // The gateway files this turn under the window it was told. Every other service
+            // ignores the header, so it only goes out when the conversation actually has one.
+            val builder = withCustomHeader(Request.Builder()
                 .url(to.chatUrl)
-                .header("Authorization", "Bearer ${to.apiKey}")
+                .header("Authorization", "Bearer ${to.apiKey}"))
                 .header("Accept", "text/event-stream")
-                .post(
-                    body.toString().toRequestBody(JSON_TYPE),
-                )
-                .build(), to.baseUrl),
-        )
+            to.windowId?.takeIf { it.isNotBlank() }?.let { builder.header("X-Serein-Window-ID", it) }
+            return http.newCall(
+                prepare(builder
+                    .post(
+                        body.toString().toRequestBody(JSON_TYPE),
+                    )
+                    .build(), to.baseUrl),
+            )
         }
         val off = !thinking && (always || Thinking.canSwitchOff(endpoint.model)) && key !in refusesOff
         var call: Call? = null
@@ -284,6 +367,11 @@ class ChatClient(
             suspend fun sendFrom(to: ApiEndpoint, off: Boolean) {
                 if (!isActive) return
                 var schemaRetried = false
+                // The same question, asked once more: see the refusal branch below. Only for a
+                // request that had no part left to leave behind — stepping down is already a
+                // re-ask, and the barest shape refused twice in a row is the service's answer.
+                var sameRetried = false
+                var steppedDown = false
                 suspend fun execute(disableThinking: Boolean): okhttp3.Response {
                     while (true) {
                         if (!isActive) throw kotlinx.coroutines.CancellationException()
@@ -295,10 +383,12 @@ class ChatClient(
                             val failure = answer.use {
                                 val body = it.body.string()
                                 refusedText = body
-                                val sent = requestBody(to.model, messages, requestTools,
+                                val sent = requestBody(to.model, wire(), requestTools,
                                     thinking = if (thinking) true else if (disableThinking && !always) false else null,
                                     effort = if (disableThinking && always) Thinking.LITTLE else null,
-                                    includeUsage = key !in refusesUsage)
+                                    includeUsage = key !in refusesUsage,
+                                    maxTokens = limit(),
+                                    shape = shape)
                                 trace(ChatCompatibility.diagnostic(sent, it.code, body))
                                 httpFailure(it.code, body)
                             }
@@ -310,6 +400,65 @@ class ChatClient(
                                 refusesUsage += key
                                 trace("usageRetry=without_stream_options")
                                 continue
+                            }
+                            // A relay that caps output below what it advertises turns the number
+                            // down rather than cutting the reply short. Ask for less; when there
+                            // is nothing left to ask, stop asking and take its own default.
+                            val room = limit()
+                            if (room != null && failure.status in REFUSED && OutputLimit.turnedDown(refusedText)) {
+                                val less = OutputLimit.next(room)
+                                if (less != null) {
+                                    outputLimits[key] = less
+                                    trace("limitRetry=max_tokens=$less")
+                                } else {
+                                    outputLimits.remove(key)
+                                    refusesLimit += key
+                                    trace("limitRetry=without_max_tokens")
+                                }
+                                continue
+                            }
+                            // A relay that translates the request into another provider's format
+                            // turns the whole thing down over one part of the OpenAI shape, and
+                            // names no part: "the upstream rejected the request", "Kiro declined
+                            // this request". The diagnostics of 0.43.53 show both readings of that
+                            // are real — a request walked down the ladder once and worked, and a
+                            // request refused at 14:36 that the same tools and thinking answered
+                            // at 14:40. So: drop a part of the shape when there is one to drop,
+                            // and when nothing is left, ask the identical question once more.
+                            //
+                            // Only a refusal that names nothing is read this way. One that says
+                            // "no such model" or "context too long" has told us what is wrong, and
+                            // a smaller request would not fix it; one that names a field is already
+                            // answered by the branches around this one.
+                            val toolTurn = messages.any { it.toolCalls.isNotEmpty() || it.role == "tool" }
+                            val namesNothing = failure.status in REFUSED &&
+                                failure.rejectedFeature == null &&
+                                ChatCompatibility.namesNothing(refusedText)
+                            if (namesNothing) {
+                                // [thinking] and [off] are what the lean shape takes out besides
+                                // the tool turn; with none of the three, stepping down would send
+                                // the same bytes again under a different name.
+                                val canStepDown = shape < ChatShape.LAST && (toolTurn || thinking || off)
+                                if (canStepDown) {
+                                    shape += 1
+                                    steppedDown = true
+                                    shapes[key] = shape
+                                    trace("shapeRetry=" + when (shape) {
+                                        ChatShape.LEAN -> "lean"
+                                        ChatShape.FLAT -> "flat"
+                                        else -> "bare"
+                                    })
+                                    continue
+                                }
+                                // Only a 400 is asked again as it was: a 404 from a router
+                                // means "no endpoint takes these inputs", which is a shape it
+                                // will keep turning down however often it is asked.
+                                if (!sameRetried && !steppedDown && failure.status == 400) {
+                                    sameRetried = true
+                                    trace("sameRetry=once")
+                                    delay(700)
+                                    continue
+                                }
                             }
                             if (!schemaRetried && failure.status == 400 && failure.rejectedSchemaKeyword == ToolSchemaCompatibility.DEPENDENCIES) {
                                 val adapted = ToolSchemaCompatibility.adapt(requestTools)
@@ -357,6 +506,10 @@ class ChatClient(
                         val calls = parser.toolCalls()
                         trace("event=response status=${response.code} calls=${calls.size} streamed=$streamed names=${calls.take(40).joinToString(",") { com.cleo.cleos.diagnostics.ToolDiagnosticStore.label(it.name) }}")
                         calls.takeIf { it.isNotEmpty() }?.let { send(ChatEvent.ToolCalls(it)) }
+                        // The provider stopped at its output limit. Say so instead of letting a
+                        // half reply pass as complete. toolCalls() is empty here, so no unfinished
+                        // call is run (that was the incomplete-tool-call error the model hit).
+                        if (parser.lengthLimited) throw ChatException(ReplyFailure.LENGTH_LIMITED)
                     } finally {
                         trace("event=response_structure " + parser.diagnostic())
                     }
@@ -408,9 +561,9 @@ class ChatClient(
      */
     suspend fun probe(endpoint: ApiEndpoint) = withContext(Dispatchers.IO) {
         atRightAddress(endpoint) { to ->
-            val request = Request.Builder()
+            val request = withCustomHeader(Request.Builder()
                 .url(to.chatUrl)
-                .header("Authorization", "Bearer ${to.apiKey}")
+                .header("Authorization", "Bearer ${to.apiKey}"))
                 .post(probeBody(to.model).toString().toRequestBody(JSON_TYPE))
                 .build()
             try {
@@ -441,9 +594,9 @@ class ChatClient(
      */
     suspend fun models(endpoint: ApiEndpoint): List<String> = withContext(Dispatchers.IO) {
         atRightAddress(endpoint) { to ->
-            val request = Request.Builder()
+            val request = withCustomHeader(Request.Builder()
                 .url(to.modelsUrl)
-                .header("Authorization", "Bearer ${to.apiKey}")
+                .header("Authorization", "Bearer ${to.apiKey}"))
                 .get()
                 .build()
             try {
@@ -521,6 +674,13 @@ class ChatClient(
 
         /** How much of an answer that isn't a stream is kept to be read as one (characters). */
         const val STRAY_MAX = 200_000
+
+        /**
+         * Headers this client sets itself. A custom header may not take one of their names:
+         * replacing Authorization would send the typed value as the key, and the request
+         * would be refused with the service's own "invalid key" wording.
+         */
+        val RESERVED_HEADERS = setOf("Authorization", "Accept", "Content-Type", "Host", "Content-Length", "Connection")
     }
 }
 
@@ -552,6 +712,14 @@ object Thinking {
         (name(model) in MIMO || SWITCHABLE.any { name(model).startsWith(it) })
 
     fun thinksAlways(model: String): Boolean = ALWAYS.any { name(model).startsWith(it) }
+
+    /**
+     * Models that talk about their thinking through `reasoning_content`, and take it back that
+     * way. The field is DeepSeek's (智谱 and MiMo follow it); an Anthropic- or Gemini-shaped
+     * provider reads it as an input it does not support and turns the whole request down over
+     * it — which is why a tool turn only carries it for these.
+     */
+    fun echoesReasoning(model: String): Boolean = canSwitchOff(model) || thinksAlways(model)
 
     private fun name(model: String) = model.trim().substringAfterLast('/').lowercase()
 }
@@ -609,6 +777,9 @@ internal fun notAChatReply(root: JsonObject): String {
     }
 }
 
+/** What an empty tool result goes out as: a result with no words still has to say something. */
+private const val TOOL_EMPTY_RESULT = "（工具没有返回内容）"
+
 internal fun requestBody(
     model: String,
     messages: List<ApiMessage>,
@@ -617,13 +788,27 @@ internal fun requestBody(
     effort: String? = null,
     /** Ask for the token counts at the end of the stream (stream_options.include_usage). */
     includeUsage: Boolean = false,
+    /**
+     * How long a reply may be, in tokens. Left out, the service picks — and a relay's own
+     * default can be small enough to cut a sentence in half (see [OutputLimit]).
+     */
+    maxTokens: Int? = null,
+    /** How much of the OpenAI shape to use; see [ChatShape]. */
+    shape: Int = ChatShape.FULL,
 ): JsonObject = buildJsonObject {
-    val allReasoning = tools.isNotEmpty() && thinking != false && Thinking.keepsToolReasoning(model)
+    // Only a model that asks for its thinking back gets it. An Anthropic-shaped relay reads
+    // the field as an input it does not support and turns the whole request down over it.
+    // From [ChatShape.LEAN] down, thinking is dropped altogether: a relay that refuses one
+    // part of the shape usually refuses both the switch and the reasoning it echoes back.
+    val echoesReasoning = Thinking.echoesReasoning(model)
+    val lean = shape >= ChatShape.LEAN
+    val allReasoning = !lean && tools.isNotEmpty() && thinking != false && echoesReasoning
     put("model", model)
     put("stream", true)
+    if (maxTokens != null && maxTokens > 0) put("max_tokens", maxTokens)
     if (includeUsage) putJsonObject("stream_options") { put("include_usage", true) }
-    if (thinking != null) putJsonObject("thinking") { put("type", if (thinking) "enabled" else "disabled") }
-    if (effort != null) put("reasoning_effort", effort)
+    if (thinking != null && !lean) putJsonObject("thinking") { put("type", if (thinking) "enabled" else "disabled") }
+    if (effort != null && !lean) put("reasoning_effort", effort)
     putJsonArray("messages") {
         for (m in messages) {
             addJsonObject {
@@ -645,10 +830,14 @@ internal fun requestBody(
                         }
                     }
                 } else if (m.toolCalls.isEmpty()) {
-                    put("content", m.content)
+                    // An empty result is still a result: a relay reading `"content": ""` beside a
+                    // tool_call_id can take it, one reading a missing block cannot.
+                    put("content", if (m.role == "tool" && m.content.isBlank()) TOOL_EMPTY_RESULT else m.content)
                 } else {
-                    if (m.content.isEmpty()) put("content", JsonNull) else put("content", m.content)
-                    if (thinking == null && !allReasoning) m.reasoning?.let { put("reasoning_content", it) }
+                    if (m.content.isNotEmpty()) put("content", m.content)
+                    else if (shape >= ChatShape.LEAN) put("content", "")
+                    else put("content", JsonNull)
+                    if (!lean && thinking == null && !allReasoning && echoesReasoning) m.reasoning?.let { put("reasoning_content", it) }
                     putJsonArray("tool_calls") {
                         for (c in m.toolCalls) {
                             addJsonObject {
@@ -667,12 +856,19 @@ internal fun requestBody(
                         }
                     }
                 }
-                if ((thinking == true || allReasoning) && m.role == "assistant") put("reasoning_content", m.reasoning ?: "")
+                if (!lean && m.role == "assistant" && (thinking == true || allReasoning)) {
+                    // 已经有值就别用空串盖掉；要求这个字段必须在的服务，用空串说明这一轮没想。
+                    val thought = m.reasoning
+                    if (thought != null) put("reasoning_content", thought)
+                    else if (thinking == true || allReasoning) put("reasoning_content", "")
+                }
                 m.toolCallId?.let { put("tool_call_id", it) }
             }
         }
     }
-    if (tools.isNotEmpty()) {
+    // Below FLAT the tool turns are prose, so tools are not offered either: a relay that
+    // cannot read a tool turn is not one to hand a tool list to.
+    if (tools.isNotEmpty() && shape < ChatShape.FLAT) {
         putJsonArray("tools") {
             for (t in tools) {
                 addJsonObject {

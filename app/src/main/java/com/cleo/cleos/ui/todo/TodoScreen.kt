@@ -4,6 +4,7 @@ import com.cleo.cleos.ui.common.tabBarScroll
 import com.cleo.cleos.ui.common.SlidingCapsuleTabs
 import com.cleo.cleos.ai.CalEvent
 import android.animation.ValueAnimator
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import com.cleo.cleos.ui.records.LocalRecordCalendar
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -50,7 +51,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material3.AlertDialog
+import com.cleo.cleos.ui.common.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Event
@@ -62,6 +63,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -102,6 +104,8 @@ import com.cleo.cleos.ui.common.Dates
 import com.cleo.cleos.ui.common.GlassPage
 import com.cleo.cleos.ui.common.GlassFloatingPanel
 import com.cleo.cleos.ui.common.GlassTopBar
+import com.cleo.cleos.ui.records.RecordCalendarController
+import com.cleo.cleos.ui.records.RecordCalendarState
 import com.cleo.cleos.ui.records.recordTopBarHeight
 import com.cleo.cleos.ui.common.appViewModel
 import kotlinx.coroutines.delay
@@ -174,7 +178,7 @@ private fun TodoMenuItem(icon: ImageVector, label: String, enabled: Boolean, onC
 }
 
 @Composable
-fun TodoTab(bottomInset: Dp, sectionHeader: @Composable () -> Unit = {}) {
+fun TodoTab(bottomInset: Dp, sectionHeader: @Composable () -> Unit = {}, onBack: (() -> Unit)? = null) {
     val c = com.cleo.cleos.ui.common.appContainer()
     val focusActive by remember { c.focus.active }.collectAsStateWithLifecycle(null)
     val vm = appViewModel { TodoViewModel(it) }
@@ -231,6 +235,10 @@ fun TodoTab(bottomInset: Dp, sectionHeader: @Composable () -> Unit = {}) {
         GlassTopBar(
             barHeight = topBarHeight,
             title = "待办",
+            leading = {
+                // On its own page there is a way back; as a tab there is nothing to go back to.
+                onBack?.let { GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "返回", it, page) }
+            },
             subtitle = if (state.loaded && state.pending.isNotEmpty()) "还有 ${state.pending.size} 件" else null,
             backdrop = page,
             trailing = {
@@ -686,5 +694,24 @@ private fun DoneHeader(count: Int, expanded: Boolean, onToggle: () -> Unit) {
                 modifier = Modifier.size(20.dp).rotate(rotation),
             )
         }
+    }
+}
+
+/**
+ * The same 待办 as the tab, on a page opened from the home card: the calendar and its filter
+ * are the ones this page keeps, and the model's 待办 and this list are the same rows.
+ */
+@Composable
+fun TodoPage(onBack: () -> Unit) {
+    val c = com.cleo.cleos.ui.common.appContainer()
+    val dates = rememberSaveable(saver = RecordCalendarState.Saver) { RecordCalendarState(Dates.today()) }
+    val saved by remember { c.settings.todoCalendar }.collectAsStateWithLifecycle(null)
+    var requested by remember { mutableStateOf<Boolean?>(null) }
+    val controller = RecordCalendarController(dates, requested ?: saved) { enabled ->
+        requested = enabled
+        c.appScope.launch { c.settings.setTodoCalendar(requested ?: enabled) }
+    }
+    CompositionLocalProvider(LocalRecordCalendar provides controller) {
+        TodoTab(bottomInset = 0.dp, onBack = onBack)
     }
 }

@@ -73,6 +73,17 @@ class SecretStore(private val context: Context) {
         context.secretsStore.edit { if (value.isNullOrEmpty()) it.remove(named(name)) else it[named(name)] = encrypt(value) }
     }
 
+    /**
+     * A key that belongs to one voice of a service alone: the same provider can then be used with
+     * a different key per voice, to spread one account's quota across several. Filed encrypted like
+     * any other secret, and never in a backup.
+     */
+    suspend fun voiceKey(service: String, voice: String): String? =
+        secret(voiceKeyName(service, voice)).first()?.takeIf { it.isNotBlank() }
+
+    suspend fun setVoiceKey(service: String, voice: String, value: String?) =
+        setSecret(voiceKeyName(service, voice), value?.trim()?.takeIf { it.isNotEmpty() })
+
     /** Files the one key of before under the address it was used with; the ciphertext moves as is. */
     suspend fun adoptLegacyKey(baseUrl: String) {
         context.secretsStore.edit { prefs ->
@@ -113,8 +124,11 @@ class SecretStore(private val context: Context) {
     private fun b64(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_WRAP)
     private fun unb64(s: String) = Base64.decode(s, Base64.NO_WRAP)
 
-    private companion object {
-        const val TAG = "SecretStore"
+    companion object {
+        /** The name a voice's own key is filed under: one (service, voice) pair, shared across TAs. */
+        fun voiceKeyName(service: String, voice: String) = "voicekey:$service:$voice"
+
+        private const val TAG = "SecretStore"
         const val KEYSTORE = "AndroidKeyStore"
         const val ALIAS = "cleos_api_key"
         const val TRANSFORMATION = "AES/GCM/NoPadding"

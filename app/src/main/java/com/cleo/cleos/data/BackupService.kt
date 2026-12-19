@@ -32,6 +32,17 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
+/** What 我的资料 held: [MeProfile], in a shape old backups can be read into. */
+@Serializable
+data class BackupMe(
+    val nickname: String = "",
+    val birthMonth: Int = 0,
+    val birthDay: Int = 0,
+    val city: String = "",
+    val stage: String = "",
+    val about: String = "",
+)
+
 /**
  * The settings in a backup. apiBaseUrl through knownSince described the one TA of before
  * there could be several; a newer backup fills them from the first TA and restores all of
@@ -48,8 +59,24 @@ data class BackupSettings(
     val apiModel: String,
     val aiName: String,
     val userName: String,
+    /** 我的资料; absent in backups made before that page existed, which restore as empty. */
+    val me: BackupMe = BackupMe(),
     val persona: String,
     val historySize: Int,
+    /** The 总结小节 the 前情提要 is folded by; absent in backups made before they could be written. */
+    val recapSections: List<RecapSection> = emptyList(),
+    /** One rule over all the sections; absent in backups made before it could be written. */
+    val recapRule: String = "",
+    /** 总结用的模型（只写模型名，地址沿用这位 TA 的）；空表示跟随对话模型。 */
+    val recapModel: String = "",
+    /** 翻译用的模型；空表示跟随对话模型。 */
+    val translateModel: String = "",
+    /** How many rounds back a picture keeps going; absent in older backups, where it was fixed. */
+    val pictureRounds: Int = 10,
+    /** When the older messages are folded: by count, or by how full the context is. */
+    val recapTrigger: String = RecapTrigger.COUNT,
+    val recapPercent: Int = RecapTrigger.PERCENT_DEFAULT,
+    val contextWindow: Int = RecapTrigger.WINDOW_DEFAULT,
     val wallpaper: String?,
     val glassMode: String,
     val glassAutoTint: Boolean = true,
@@ -72,6 +99,14 @@ data class BackupSettings(
     val aiAvatarEmoji: String? = null,
     val chatAvatars: Boolean = true,
     val avatarEachMessage: Boolean = false,
+    /** Absent in backups from before the split-mode switch; those restore as "model decides". */
+    val splitMode: String? = null,
+    /** Absent in backups from before the square-avatar option; those restore as circles. */
+    val avatarSquare: Boolean = false,
+    val avatarCorner: Int = 8,
+    /** 头像框; absent in backups from before frames. */
+    val userAvatarFrame: String? = null,
+    val taAvatarFrames: Map<String, String> = emptyMap(),
     val myBubble: Int? = null,
     val myBubbleTheme: String = "glass",
     val bubblePaddingX: Int = 10,
@@ -99,10 +134,16 @@ data class BackupSettings(
     val speechVoice: String = "",
     val elevenVoice: String = "",
     val elevenModel: String = "",
+    val breezeVoice: String = "",
     val earVoice: Boolean = true,
     val expandVoiceText: Boolean = false,
     val showThought: Boolean = true,
     val showTokenUsage: Boolean = false,
+    /** Absent from backups made before an extra chat header could be set: none then. */
+    val customHeaderName: String = "",
+    val customHeaderValue: String = "",
+    /** Absent from older backups: 细雨 tab visible, as before. */
+    val sereinTabVisible: Boolean = true,
     val messageRichText: Boolean = true,
     val messageColors: Boolean = false,
 )
@@ -152,6 +193,7 @@ data class BackupFile(
     val worldShelf: List<com.cleo.cleos.data.db.WorldShelfEntity> = emptyList(),
     val worldPictures: List<com.cleo.cleos.data.db.WorldPictureEntity> = emptyList(),
     val worldPictureLooks: List<com.cleo.cleos.data.db.WorldPictureLookEntity> = emptyList(),
+    val worldAlbumAlbums: List<com.cleo.cleos.data.db.WorldAlbumEntity> = emptyList(),
     val worldAlbumPhotos: List<com.cleo.cleos.data.db.WorldAlbumPhotoEntity> = emptyList(),
     val worldAlbumLooks: List<com.cleo.cleos.data.db.WorldAlbumLookEntity> = emptyList(),
     val chatVersions: List<com.cleo.cleos.data.db.ChatVersionEntity> = emptyList(),
@@ -314,6 +356,14 @@ class BackupService(
                 apiModel = lead?.apiModel ?: ApiPresets.DeepSeek.defaultModel,
                 aiName = lead?.name.orEmpty(),
                 userName = s.userName,
+                me = BackupMe(
+                    nickname = s.me.nickname,
+                    birthMonth = s.me.birthMonth,
+                    birthDay = s.me.birthDay,
+                    city = s.me.city,
+                    stage = s.me.stage,
+                    about = s.me.about,
+                ),
                 feedInterests = s.feedInterests,
                 feedRssUrl = s.feedRssUrl,
                 feedNewsSources = s.feedNewsSources,
@@ -321,6 +371,14 @@ class BackupService(
                 feedBio = s.feedBio,
                 persona = lead?.persona.orEmpty(),
                 historySize = s.historySize,
+                recapSections = s.recapSections,
+                recapRule = s.recapRule,
+                recapModel = s.recapModel,
+                translateModel = s.translateModel,
+                pictureRounds = s.pictureRounds,
+                recapTrigger = s.recapTrigger,
+                recapPercent = s.recapPercent,
+                contextWindow = s.contextWindow,
                 wallpaper = s.wallpaper,
                 glassMode = s.glassMode.name,
                 glassAutoTint = s.glassAutoTint,
@@ -339,6 +397,11 @@ class BackupService(
                 aiAvatarEmoji = lead?.avatarEmoji,
                 chatAvatars = s.chatAvatars,
                 avatarEachMessage = s.avatarEachMessage,
+                splitMode = s.splitMode.id,
+                avatarSquare = s.avatarSquare,
+                avatarCorner = s.avatarCorner.coerceIn(0, 16),
+                userAvatarFrame = s.userAvatarFrame,
+                taAvatarFrames = s.taAvatarFrames,
                 myBubble = s.myBubble,
                 myBubbleTheme = s.myBubbleTheme,
                 bubblePaddingX = s.bubblePaddingX,
@@ -363,10 +426,14 @@ class BackupService(
                 speechVoice = s.speechVoice,
                 elevenVoice = s.elevenVoice,
                 elevenModel = s.elevenModel,
+                breezeVoice = s.breezeVoice,
                 earVoice = s.earVoice,
                 expandVoiceText = s.expandVoiceText,
                 showThought = s.showThought,
                 showTokenUsage = s.showTokenUsage,
+                customHeaderName = s.customHeaderName,
+                customHeaderValue = s.customHeaderValue,
+                sereinTabVisible = s.sereinTabVisible,
                 messageRichText = s.messageRichText,
                 messageColors = s.messageColors,
                 knownSince = lead?.knownSince,
@@ -404,6 +471,7 @@ class BackupService(
             worldShelf = db.world().allShelf(),
             worldPictures = db.world().allPictures(),
             worldPictureLooks = db.world().allPictureLooks(),
+            worldAlbumAlbums = db.worldAlbum().allAlbums(),
             worldAlbumPhotos = db.worldAlbum().allPhotos(), worldAlbumLooks = db.worldAlbum().allLooks(),
             chatVersions = versions,
             chatVersionMessages = if (includeVersions) db.chatVersions().allMessages() else emptyList(),
@@ -414,7 +482,7 @@ class BackupService(
         WorldWritingData.validate(data.companions.map { it.id }.toSet(), data.worldWritings, data.worldNotes, data.worldPictureLooks, data.worldAlbumLooks)
         WorldSerialData.validate(data.companions.map { it.id }.toSet(), data.worldSerials, data.worldSerialChapters, data.worldWritings)
         WorldJourneyTopics.validate(data.companions.map { it.id }.toSet(), data.worldJourneyTopics, data.worldJourneyItems, data.worldArticles)
-        WorldAlbumData.validate(data.companions.map { it.id }.toSet(), data.worldAlbumPhotos, data.worldAlbumLooks, data.worldNotes, data.worldPictureLooks)
+        WorldAlbumData.validate(data.companions.map { it.id }.toSet(), data.worldAlbumPhotos, data.worldAlbumLooks, data.worldNotes, data.worldPictureLooks, data.worldAlbumAlbums)
         if (data.worldAlbumPhotos.any { !images.validWorldPicture(images.file(it.file), it.width, it.height, it.sha256) }) throw BackupException("相册照片文件缺失或损坏，请整理后再备份")
         val pictures = (data.worldAlbumPhotos.map { it.file } + data.worldPictures.map { it.file } + favoriteFiles + data.diary.flatMap { e -> DiaryBlocks.images(DiaryBlocks.decode(e.blocks)).map { it.file } } +
             data.feedPosts.flatMap { MessageImages.decode(it.images).map { picture -> picture.file } } +
@@ -428,7 +496,7 @@ class BackupService(
             data.groups.mapNotNull { g -> com.cleo.cleos.ai.GroupVoiceRules.draft(g.draftAudio, g.id)?.file } +
             companions.mapNotNull { it.avatar } + companions.mapNotNull { UserAvatars.filename(it.userAvatar) } + data.groupMembers.mapNotNull { it.avatar } + data.groupMessages.mapNotNull { it.speakerAvatar } +
             stickerFiles +
-            s.bubblePresets.flatMap { it.decoration.imageFiles() } + s.bubbleDecoration.components.mapNotNull { it.image } + listOfNotNull(s.wallpaper, s.feedCover, s.userAvatar, s.bubbleDecoration.faceImage, s.bubbleDecoration.starImage)).toSet()
+            s.bubblePresets.flatMap { it.decoration.imageFiles() } + s.bubbleDecoration.components.mapNotNull { it.image } + listOfNotNull(s.wallpaper, s.feedCover, s.userAvatar, s.userAvatarFrame, s.bubbleDecoration.faceImage, s.bubbleDecoration.starImage) + s.taAvatarFrames.values).toSet()
 
         var written = 0
         var voices = 0
@@ -507,7 +575,7 @@ class BackupService(
                 WorldShelfData.validateBackup(d.companions.map { it.id }.ifEmpty { listOf(Companions.FIRST) }.toSet(), d.worldArticles, d.worldBookmarks, d.worldShelf)
                 WorldPictureData.validate(d.worldArticles, d.worldPictures)
                 WorldPictureData.validateLooks(d.worldPictures, d.worldPictureLooks, d.worldNotes)
-                WorldAlbumData.validate(d.companions.map { it.id }.toSet(), d.worldAlbumPhotos, d.worldAlbumLooks, d.worldNotes, d.worldPictureLooks)
+                WorldAlbumData.validate(d.companions.map { it.id }.toSet(), d.worldAlbumPhotos, d.worldAlbumLooks, d.worldNotes, d.worldPictureLooks, d.worldAlbumAlbums)
                 require(d.worldAlbumPhotos.all { images.validWorldPicture(File(staging, it.file), it.width, it.height, it.sha256) }) { "相册照片缺失、损坏或尺寸不一致" }
                 require(d.worldAlbumPhotos.all { !images.file(it.file).exists() || WorldPictureData.digest(images.file(it.file)) == it.sha256 }) { "同名相册照片内容不一致，原资料保留" }
                 require(d.worldPictures.all { images.validWorldPicture(File(staging, it.file), it.width, it.height, it.sha256) }) { "备份缺少窗外配图文件，或图片尺寸及内容不一致" }
@@ -578,7 +646,7 @@ class BackupService(
                 db.world().clearShelf()
                 db.world().clearPictures()
                 db.world().clearPictureLooks()
-                db.worldAlbum().clearLooks(); db.worldAlbum().clearPhotos()
+                db.worldAlbum().clearLooks(); db.worldAlbum().clearPhotos(); db.worldAlbum().clearAlbums()
                 db.incomingCalls().clear()
                 db.groups().clear()
                 db.later().clear()
@@ -647,6 +715,7 @@ class BackupService(
                 db.world().restoreShelf(d.worldShelf)
                 db.world().restorePictures(d.worldPictures)
                 db.world().restorePictureLooks(d.worldPictureLooks)
+                db.worldAlbum().restoreAlbums(d.worldAlbumAlbums)
                 db.worldAlbum().restorePhotos(d.worldAlbumPhotos); db.worldAlbum().restoreLooks(d.worldAlbumLooks)
             }
             // A backup from before each voice service had its own place says "api" for all of them.
@@ -654,12 +723,30 @@ class BackupService(
             settings.update {
                 it.copy(
                     userName = bs.userName,
+                    me = MeProfile.normalized(
+                        MeProfile(
+                            nickname = bs.me.nickname,
+                            birthMonth = bs.me.birthMonth,
+                            birthDay = bs.me.birthDay,
+                            city = bs.me.city,
+                            stage = bs.me.stage,
+                            about = bs.me.about,
+                        ),
+                    ),
                     feedInterests = bs.feedInterests,
                     feedRssUrl = bs.feedRssUrl,
                     feedNewsSources = bs.feedNewsSources,
                     feedCover = bs.feedCover?.takeIf { images.file(it).exists() },
                     feedBio = bs.feedBio.take(120),
                     historySize = bs.historySize,
+                    recapSections = bs.recapSections,
+                    recapRule = bs.recapRule.take(RecapRules.RULE_MAX),
+                    recapModel = bs.recapModel.take(FEATURE_MODEL_MAX),
+                    translateModel = bs.translateModel.take(FEATURE_MODEL_MAX),
+                    pictureRounds = bs.pictureRounds.coerceIn(0, 40),
+                    recapTrigger = RecapTrigger.normalized(bs.recapTrigger),
+                    recapPercent = bs.recapPercent.coerceIn(RecapTrigger.PERCENT_MIN, RecapTrigger.PERCENT_MAX),
+                    contextWindow = bs.contextWindow.coerceAtLeast(1_000),
                     wallpaper = bs.wallpaper?.takeIf { name -> images.file(name).exists() },
                     glassMode = runCatching { GlassMode.valueOf(bs.glassMode) }.getOrDefault(GlassMode.Auto),
                     glassAutoTint = bs.glassAutoTint,
@@ -676,6 +763,11 @@ class BackupService(
                     userAvatar = picture(bs.userAvatar),
                     chatAvatars = bs.chatAvatars,
                     avatarEachMessage = bs.avatarEachMessage,
+                    splitMode = SplitMode.of(bs.splitMode),
+                    avatarSquare = bs.avatarSquare,
+                    avatarCorner = bs.avatarCorner.coerceIn(0, 16),
+                    userAvatarFrame = picture(bs.userAvatarFrame),
+                    taAvatarFrames = bs.taAvatarFrames.mapNotNull { (id, name) -> picture(name)?.let { id to it } }.toMap(),
                     myBubble = bs.myBubble,
                     myBubbleTheme = bs.myBubbleTheme,
                     bubblePaddingX = bs.bubblePaddingX.coerceIn(6, 24),
@@ -700,10 +792,14 @@ class BackupService(
                     speechVoice = bs.speechVoice,
                     elevenVoice = bs.elevenVoice,
                     elevenModel = bs.elevenModel,
+                    breezeVoice = bs.breezeVoice,
                     earVoice = bs.earVoice,
                     expandVoiceText = bs.expandVoiceText,
                     showThought = bs.showThought,
                     showTokenUsage = bs.showTokenUsage,
+                    customHeaderName = bs.customHeaderName,
+                    customHeaderValue = bs.customHeaderValue,
+                    sereinTabVisible = bs.sereinTabVisible,
                     messageRichText = bs.messageRichText,
                     messageColors = bs.messageColors,
                 )

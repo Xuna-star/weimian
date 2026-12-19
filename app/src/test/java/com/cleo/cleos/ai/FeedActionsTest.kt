@@ -167,7 +167,7 @@ class FeedActionsTest {
         val ta = CompanionEntity(id = 7, apiBaseUrl = "", apiModel = "", createdAt = 0)
         val on = Prompt.system(AppSettings(), ta, setOf(ToolGroup.Feed, ToolGroup.FeedActions))
         assertTrue(on.contains("publish_feed")); assertTrue(on.contains("comment_feed")); assertTrue(on.contains("like_feed"))
-        assertTrue(on.contains("只有工具成功返回才说完成"))
+        assertTrue(on.contains("只有工具返回成功"))
         assertFalse(Prompt.system(AppSettings(), ta, setOf(ToolGroup.Feed)).contains("publish_feed"))
     }
 

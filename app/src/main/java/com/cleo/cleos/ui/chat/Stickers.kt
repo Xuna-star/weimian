@@ -31,14 +31,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.cleo.cleos.ui.common.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.cleo.cleos.ui.common.GlassMenu
+import com.cleo.cleos.ui.common.GlassMenuRow
 import com.cleo.cleos.ui.common.Avatar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.RememberObserver
@@ -54,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -233,7 +234,7 @@ private class MovingPainter(private val drawable: AnimatedImageDrawable) : Paint
 
 /** The emoji on a TA's message, under it; a tap opens the menu they are changed in. */
 @Composable
-fun ReactionChips(reactions: List<MessageReaction>, avatar: String?, letter: String, onClick: () -> Unit) {
+fun ReactionChips(reactions: List<MessageReaction>, avatar: String?, letter: String, onClick: () -> Unit, shape: Shape = CircleShape, frame: String? = null) {
     val palette = LocalGlassPalette.current
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
     reactions.forEach { reaction -> GlassSurface(
@@ -244,7 +245,7 @@ fun ReactionChips(reactions: List<MessageReaction>, avatar: String?, letter: Str
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(reaction.emoji, fontSize = 18.sp)
-            Avatar(avatar, letter, 20.dp)
+            Avatar(avatar, letter, 20.dp, shape = shape, frame = frame)
         }
     }
     }
@@ -350,15 +351,15 @@ private fun StickerCell(
                     .clip(RoundedCornerShape(12.dp))
                     .combinedClickable(enabled = enabled, onClick = { onSend(sticker) }, onLongClick = { menu = true }),
             )
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("改名字和说明") }, onClick = {
+            GlassMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                GlassMenuRow("改名字和说明") {
                     menu = false
                     onRename(sticker)
-                })
-                DropdownMenuItem(text = { Text("删除") }, onClick = {
+                }
+                GlassMenuRow("删除", danger = true) {
                     menu = false
                     onDelete(sticker)
-                })
+                }
             }
         }
         Text(

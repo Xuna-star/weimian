@@ -25,7 +25,7 @@ class IncomingCallRulesTest {
     @Test fun anytimePromptDoesNotRetainOldLimitedFrequency() {
         val ta=CompanionEntity(apiBaseUrl="",apiModel="",createdAt=1,incomingCallMode="anytime")
         val p=Prompt.system(AppSettings(),ta,setOf(ToolGroup.FreeVisit),incomingCalls=true)
-        assertTrue(p.contains("不设来电冷却"));assertFalse(p.contains("两次至少间隔"))
+        assertTrue(p.contains("不设冷却"));assertFalse(p.contains("两次至少间隔"))
     }
     private val now=10*IncomingCallRules.DAY_MS
     private fun held(enabled:Boolean=true,free:Boolean=true,quiet:Boolean=false,busy:Boolean=false,pending:Boolean=false,
@@ -121,7 +121,7 @@ class IncomingCallRulesTest {
         val prompt=Prompt.messages(AppSettings(),ta,history,ZonedDateTime.now(),setOf(ToolGroup.FreeVisit),incomingCalls=true)
         assertTrue(prompt.first().content.contains("request_call"))
         assertTrue(prompt.first().content.contains("不沿用旧聊天"))
-        assertTrue(prompt.first().content.contains("等待对方接听"))
+        assertTrue(prompt.first().content.contains("等对方接听"))
         assertTrue(prompt.last().content.endsWith("你主动来电"))
         assertFalse(prompt.last().content.contains("request_call"))
     }

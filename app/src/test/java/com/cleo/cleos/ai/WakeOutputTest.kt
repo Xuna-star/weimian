@@ -28,6 +28,18 @@ class WakeOutputTest {
         assertNull(WakeOutput.inspect("（这条不是对方发的，对方看不到。）\n今天下雨了。").text)
     }
 
+    @Test fun narratedSilentDecisionNeverLeaksAsAProactiveMessage() {
+        for (raw in listOf("（想了想，对方在忙，这次保持安静）", "对方现在应该睡了，我就不打扰了，保持安静。",
+            "先看看要不要说……还是算了，选择保持安静。", "决定安静，这次不说话。")) {
+            val result = WakeOutput.inspect(raw)
+            assertNull(raw, result.text)
+            assertEquals("本次选择保持安静", result.reason)
+            assertNull(raw, WakeOutput.message(raw, proactive = true))
+        }
+        assertEquals("路上注意安全。", WakeOutput.inspect("路上注意安全。").text)
+        assertEquals("那我就不打扰你了，早点休息。", WakeOutput.inspect("那我就不打扰你了，早点休息。").text)
+    }
+
     @Test fun blockedReasonsNeverPersistTheModelsPrivateSuffix() {
         val result = WakeOutput.inspect("SKIP：合成的私密内容，不应进入状态记录")
         assertNull(result.text)

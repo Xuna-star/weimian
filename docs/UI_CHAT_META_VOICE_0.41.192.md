@@ -24,13 +24,13 @@
 
 ## 手机安装
 
-已按既有授权在 192.168.5.17:43657 保留数据覆盖更新到 0.41.192。原签名一致，首次安装时间保持 2026-09-23 10:52:18；已读回安装 APK 并比对哈希。未打开手机上的 App 或抢占用户界面，手机实际视觉观感尚待用户体验。
+已按既有授权在 <局域网地址> 保留数据覆盖更新到 0.41.192。原签名一致，首次安装时间保持 2026-09-23 10:52:18；已读回安装 APK 并比对哈希。未打开手机上的 App 或抢占用户界面，手机实际视觉观感尚待用户体验。
 
 最终 APK SHA-256：FA04BE08FC104562EFA25AB670CBDEC63B703DD92B8F65206C037B4B908FAD85。
 
 签名证书 SHA-256：19017bc504cabc4a40b407dba4d1239edd9854cdb7ace2fb451e06f9a0bd95be。
 
-证据目录：C:/Users/777i/Documents/Codex/2026-10-05/ke/outputs/Cleos-0.41.192-chat-details，包含 RELEASE.json、SOURCE-STAMPS.json、JVM-RESULTS.json、NATIVE-CHECKS.json、LOCAL-ACCEPTANCE.json、PRESERVATION-RESULTS.json、PHONE-INSTALL-RESULTS.json 及验收截图。未提交或发布仓库。
+证据目录：<本机证据目录>，包含 RELEASE.json、SOURCE-STAMPS.json、JVM-RESULTS.json、NATIVE-CHECKS.json、LOCAL-ACCEPTANCE.json、PRESERVATION-RESULTS.json、PHONE-INSTALL-RESULTS.json 及验收截图。未提交或发布仓库。
 
 ## 后续本地调整：时间气泡比例
 

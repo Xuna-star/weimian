@@ -36,8 +36,32 @@ data class AppSettings(
     val feedCover: String? = null,
     val feedBio: String = "",
     val userName: String = "",
+    /** The rest of what the person told the TA about themselves; see [MeProfile]. */
+    val me: MeProfile = MeProfile(),
     /** How many recent messages go to the model with each turn. */
     val historySize: Int = 40,
+    /** The 总结小节 the 前情提要 is folded by; none until the person writes them. */
+    val recapSections: List<RecapSection> = emptyList(),
+    /** One rule over all the sections: how the recap is written as a whole. Empty by default. */
+    val recapRule: String = "",
+    /**
+     * 总结用的模型；留空就跟随对话模型。
+     *
+     * 折叠一次前情提要要把整段对话读一遍，用对话模型（尤其贵的那个）来做是纯浪费。这里
+     * 只填模型名，地址和 Key 仍用这位 TA 的：同一家服务、同一把 Key，换一个便宜的模型名即可，
+     * 不需要再配一套连接（见 [FeatureModel]）。
+     */
+    val recapModel: String = "",
+    /** 翻译用的模型（消息译文、思考译文、通话字幕）；留空跟随对话模型，理由同上。 */
+    val translateModel: String = "",
+    /** How many rounds back a picture keeps going to the model with each turn; 0 for none. */
+    val pictureRounds: Int = 10,
+    /** When the older messages are folded: a count of them, or their share of the model's window. */
+    val recapTrigger: String = RecapTrigger.COUNT,
+    /** How full the context may get before the oldest messages are folded, in percent. */
+    val recapPercent: Int = RecapTrigger.PERCENT_DEFAULT,
+    /** The model's context window in tokens; only the person knows which model they are on. */
+    val contextWindow: Int = RecapTrigger.WINDOW_DEFAULT,
     /** File name inside ImageStore, or null for the built-in wallpaper. */
     val wallpaper: String? = null,
     val glassMode: GlassMode = GlassMode.Auto,
@@ -63,7 +87,6 @@ data class AppSettings(
         ToolGroup.Avatar,
         ToolGroup.Weather,
         ToolGroup.Letters,
-        ToolGroup.Memory,
         ToolGroup.Lore,
         ToolGroup.Alarm,
         ToolGroup.Stickers,
@@ -75,12 +98,53 @@ data class AppSettings(
     val weatherCity: String = "",
     /** A file name inside ImageStore, or null for the lettered circle. */
     val userAvatar: String? = null,
+    /**
+     * 生成照片。The model is named here; the address is left blank to use the TA's own chat
+     * service and its key. The two looks are the face-lock references, file names inside
+     * ImageStore, at most three each: the person's own, and each TA's by id.
+     */
+    val imageModel: String = "",
+    val imageBaseUrl: String = "",
+    val userLooks: List<String> = emptyList(),
+    val taLooks: Map<String, List<String>> = emptyMap(),
     /** Device-local opt-in: full-screen intent can also show an incoming-call page while locked. */
     val persistentIncomingAlerts: Boolean = false,
     /** Avatars beside the bubbles in the chat. */
     val chatAvatars: Boolean = true,
     /** Beside every bubble, the way WeChat does; otherwise once for several in a row from one side. */
     val avatarEachMessage: Boolean = false,
+    /** Who cuts a plain reply into several bubbles: the model, or the app at sentence punctuation. */
+    val splitMode: SplitMode = SplitMode.Model,
+    /** Avatars as rounded squares rather than circles. Every avatar in the app follows this. */
+    val avatarSquare: Boolean = false,
+    /** The corner of a square avatar, in dp; only read while [avatarSquare] is on. */
+    val avatarCorner: Int = 8,
+    /** A picture drawn around my own avatar (a 头像框); a file name inside ImageStore, or null. */
+    val userAvatarFrame: String? = null,
+    /** The same per TA, by companion id as a string. */
+    val taAvatarFrames: Map<String, String> = emptyMap(),
+    /**
+     * The TAs whose home card shows them on the left and the person on the right. Couple avatars
+     * (情头) are drawn as a pair, and the halves only line up one way round: swapping is per TA,
+     * and remembered.
+     */
+    val avatarSwapped: Set<String> = emptySet(),
+    /**
+     * What each TA's 默认相册 is called, by companion id. The default shelf has no row of its
+     * own (it is album 0, where every photo from before shelves existed lives), so a name for
+     * it can only live here; missing means 默认相册.
+     */
+    val albumNames: Map<String, String> = emptyMap(),
+    /** Calibration of each frame, keyed by the frame's file name. Missing means the default (1.4x, centered). */
+    val avatarFrameFits: Map<String, AvatarFrameFit> = emptyMap(),
+    /** 心绪/梦境便签被用户拖动后的位置：key=便签标识，value="dx|dy"（dp 偏移）。 */
+    val notePositions: Map<String, String> = emptyMap(),
+    /** 日记页自定义背景图：ImageStore 里的文件名，null 表示用内置水彩背景。 */
+    val diaryBackground: String? = null,
+    /** 日记本里自己塞进去的照片：key = "yyyy-MM"，value = ImageStore 文件名列表。 */
+    val diaryPhotos: Map<String, List<String>> = emptyMap(),
+    /** 记忆墙拍立得卡片的自定义图片：ImageStore 里的文件名列表，空表示用内置简笔画。每张卡按稳定伪随机取一张。 */
+    val polaroidPhotos: List<String> = emptyList(),
     /** How big the chat's text is, in sp (ChatType.SIZES). */
     val chatTextSize: Int = 15,
     /** Voice transcripts start collapsed unless the person prefers reading alongside audio. */
@@ -89,6 +153,15 @@ data class AppSettings(
     val showThought: Boolean = true,
     /** Optional usage labels and details; recording and billing are unaffected. */
     val showTokenUsage: Boolean = false,
+    /**
+     * An extra header sent with every chat request, alongside Authorization. Empty name or
+     * value sends nothing. Some relays ask for one (an app id, a channel tag); a blank pair
+     * is the default, so an ordinary service never sees one.
+     */
+    val customHeaderName: String = "",
+    val customHeaderValue: String = "",
+    /** 未眠包：细雨页是否出现在底栏。关掉后设置页仍可从这里开回来。 */
+    val sereinTabVisible: Boolean = true,
     val messageRichText: Boolean = true,
     val messageColors: Boolean = false,
     /** 拍一拍 (Pats): the verb's one character, what follows the TA's name, and whether the phone buzzes. */
@@ -130,8 +203,24 @@ data class AppSettings(
     val speechVoice: String = "",
     val elevenVoice: String = "",
     val elevenModel: String = "",
+    /** Breeze's voice id: picked from its online list or typed; the model is fixed to breeze-tts-2. */
+    val breezeVoice: String = "",
     /** The TA's voice messages played beside the ear when headphones are on (EarVoice). */
     val earVoice: Boolean = true,
+    /** Promote ongoing call / reply notifications to the system island (Android 16 Live Updates). */
+    val islandEnabled: Boolean = true,
+    /**
+     * Whether "正在回复" itself goes up to the island too. Off by default: a promoted notification is
+     * drawn by the ROM as an activity card (on HyperOS a solid dark one), which looks out of place in
+     * the shade next to ordinary glass notifications. The finished "N 条新消息" flash and calls still
+     * promote, so the island is not lost — only the long-lived dark card is.
+     */
+    val replyIslandEnabled: Boolean = false,
+    /**
+     * Keep the sound of each phone call, to be listened to again in 收藏. On by default: a call
+     * that is gone is gone, and the file stays on the phone only.
+     */
+    val callRecording: Boolean = true,
 )
 
 /**
@@ -191,7 +280,21 @@ class SettingsRepository(private val context: Context) {
         val knownSince = longPreferencesKey("known_since")
 
         val userName = stringPreferencesKey("user_name")
+        val meNickname = stringPreferencesKey("me_nickname")
+        val meBirthMonth = intPreferencesKey("me_birth_month")
+        val meBirthDay = intPreferencesKey("me_birth_day")
+        val meCity = stringPreferencesKey("me_city")
+        val meStage = stringPreferencesKey("me_stage")
+        val meAbout = stringPreferencesKey("me_about")
         val historySize = intPreferencesKey("history_size")
+        val recapSections = stringPreferencesKey("recap_sections")
+        val recapRule = stringPreferencesKey("recap_rule")
+        val recapModel = stringPreferencesKey("recap_model")
+        val translateModel = stringPreferencesKey("translate_model")
+        val pictureRounds = intPreferencesKey("picture_rounds")
+        val recapTrigger = stringPreferencesKey("recap_trigger")
+        val recapPercent = intPreferencesKey("recap_percent")
+        val contextWindow = intPreferencesKey("context_window")
         val wallpaper = stringPreferencesKey("wallpaper")
         val glassMode = stringPreferencesKey("glass_mode")
         val glassAutoTint = booleanPreferencesKey("glass_auto_tint")
@@ -203,16 +306,35 @@ class SettingsRepository(private val context: Context) {
         val glassTuning = stringPreferencesKey("glass_tuning")
         val tools = stringPreferencesKey("tools")
         val photoLibrary = stringPreferencesKey("photo_library")
+        val imageModel = stringPreferencesKey("image_model")
+        val imageBaseUrl = stringPreferencesKey("image_base_url")
+        val userLooks = stringPreferencesKey("user_looks")
+        val taLooks = stringPreferencesKey("ta_looks")
         val feedPhotoTas = stringPreferencesKey("feed_photo_tas")
         val weatherCity = stringPreferencesKey("weather_city")
         val userAvatar = stringPreferencesKey("user_avatar")
         val persistentIncomingAlerts = booleanPreferencesKey("persistent_incoming_alerts")
         val chatAvatars = booleanPreferencesKey("chat_avatars")
         val avatarEachMessage = booleanPreferencesKey("avatar_each_message")
+        val splitMode = stringPreferencesKey("split_mode")
+        val avatarSquare = booleanPreferencesKey("avatar_square")
+        val avatarCorner = intPreferencesKey("avatar_corner")
+        val userAvatarFrame = stringPreferencesKey("user_avatar_frame")
+        val taAvatarFrames = stringPreferencesKey("ta_avatar_frames")
+        val avatarSwapped = stringPreferencesKey("avatar_swapped")
+        val albumNames = stringPreferencesKey("album_names")
+        val avatarFrameFits = stringPreferencesKey("avatar_frame_fits")
+        val notePositions = stringPreferencesKey("note_positions")
+        val diaryBackground = stringPreferencesKey("diary_background")
+        val diaryPhotos = stringPreferencesKey("diary_photos")
+        val polaroidPhotos = stringPreferencesKey("polaroid_photos")
         val chatTextSize = intPreferencesKey("chat_text_size")
         val expandVoiceText = booleanPreferencesKey("expand_voice_text")
         val showThought = booleanPreferencesKey("show_thought")
         val showTokenUsage = booleanPreferencesKey("show_token_usage")
+        val customHeaderName = stringPreferencesKey("custom_header_name")
+        val customHeaderValue = stringPreferencesKey("custom_header_value")
+        val sereinTabVisible = booleanPreferencesKey("serein_tab_visible")
         val messageRichText = booleanPreferencesKey("message_rich_text")
         val messageColors = booleanPreferencesKey("message_colors")
         val patVerb = stringPreferencesKey("pat_verb")
@@ -246,9 +368,13 @@ class SettingsRepository(private val context: Context) {
         val speechVoice = stringPreferencesKey("speech_voice")
         val elevenVoice = stringPreferencesKey("eleven_voice")
         val elevenModel = stringPreferencesKey("eleven_model")
+        val breezeVoice = stringPreferencesKey("breeze_voice")
         val speechVoices = stringPreferencesKey("speech_voices")
         val minimaxGlobal = booleanPreferencesKey("minimax_global")
         val earVoice = booleanPreferencesKey("ear_voice")
+        val islandEnabled = booleanPreferencesKey("island_enabled")
+        val replyIslandEnabled = booleanPreferencesKey("reply_island_enabled")
+        val callRecording = booleanPreferencesKey("call_recording")
         val currentConversation = stringPreferencesKey("current_conversation")
         val currentGroup = longPreferencesKey("current_group")
         val currentCompanion = longPreferencesKey("current_companion")
@@ -283,7 +409,25 @@ class SettingsRepository(private val context: Context) {
             feedCover = this[Keys.feedCover],
             feedBio = this[Keys.feedBio].orEmpty(),
             userName = this[Keys.userName] ?: d.userName,
+            me = MeProfile.normalized(
+                MeProfile(
+                    nickname = this[Keys.meNickname].orEmpty(),
+                    birthMonth = this[Keys.meBirthMonth] ?: 0,
+                    birthDay = this[Keys.meBirthDay] ?: 0,
+                    city = this[Keys.meCity].orEmpty(),
+                    stage = this[Keys.meStage].orEmpty(),
+                    about = this[Keys.meAbout].orEmpty(),
+                ),
+            ),
             historySize = this[Keys.historySize] ?: d.historySize,
+            recapSections = decodeRecapSections(this[Keys.recapSections]),
+            recapRule = this[Keys.recapRule].orEmpty().take(RecapRules.RULE_MAX),
+            recapModel = this[Keys.recapModel].orEmpty().take(FEATURE_MODEL_MAX),
+            translateModel = this[Keys.translateModel].orEmpty().take(FEATURE_MODEL_MAX),
+            pictureRounds = (this[Keys.pictureRounds] ?: d.pictureRounds).coerceIn(0, 40),
+            recapTrigger = RecapTrigger.normalized(this[Keys.recapTrigger] ?: d.recapTrigger),
+            recapPercent = (this[Keys.recapPercent] ?: d.recapPercent).coerceIn(RecapTrigger.PERCENT_MIN, RecapTrigger.PERCENT_MAX),
+            contextWindow = (this[Keys.contextWindow] ?: d.contextWindow).coerceAtLeast(1_000),
             wallpaper = this[Keys.wallpaper],
             glassMode = this[Keys.glassMode]?.let { runCatching { GlassMode.valueOf(it) }.getOrNull() } ?: d.glassMode,
             glassAutoTint = this[Keys.glassAutoTint] ?: d.glassAutoTint,
@@ -295,16 +439,38 @@ class SettingsRepository(private val context: Context) {
             glassTuning = decodeTuning(this[Keys.glassTuning]),
             tools = this[Keys.tools]?.let(::decodeTools) ?: d.tools,
             photoLibrary = PhotoLibrary.decode(this[Keys.photoLibrary]),
+            imageModel = this[Keys.imageModel].orEmpty(),
+            imageBaseUrl = this[Keys.imageBaseUrl].orEmpty(),
+            userLooks = decodeLooks(this[Keys.userLooks]),
+            taLooks = decodeLookMap(this[Keys.taLooks]),
             feedPhotoTas = decodeFeedPhotoTas(this[Keys.feedPhotoTas]),
             weatherCity = this[Keys.weatherCity] ?: d.weatherCity,
             userAvatar = this[Keys.userAvatar],
             persistentIncomingAlerts = this[Keys.persistentIncomingAlerts] ?: d.persistentIncomingAlerts,
             chatAvatars = this[Keys.chatAvatars] ?: d.chatAvatars,
             avatarEachMessage = this[Keys.avatarEachMessage] ?: d.avatarEachMessage,
+            splitMode = SplitMode.of(this[Keys.splitMode]),
+            avatarSquare = this[Keys.avatarSquare] ?: d.avatarSquare,
+            avatarCorner = (this[Keys.avatarCorner] ?: d.avatarCorner).coerceIn(0, 16),
+            avatarSwapped = this[Keys.avatarSwapped].orEmpty().split(',').filter { it.isNotBlank() }.toSet(),
+            albumNames = decodeVoices(this[Keys.albumNames])
+                .filterKeys { it.toLongOrNull() != null }
+                .mapValues { (_, v) -> v.trim() }
+                .filterValues { it.isNotEmpty() && it.length <= 40 },
+            userAvatarFrame = UserAvatars.filename(this[Keys.userAvatarFrame]),
+            taAvatarFrames = decodeVoices(this[Keys.taAvatarFrames]).filterValues { UserAvatars.filename(it) != null },
+            avatarFrameFits = decodeFrameFits(this[Keys.avatarFrameFits]),
+            notePositions = decodeVoices(this[Keys.notePositions]),
+            diaryBackground = this[Keys.diaryBackground]?.takeIf { it.isNotBlank() },
+            diaryPhotos = decodePhotoMonths(this[Keys.diaryPhotos]),
+            polaroidPhotos = decodePhotos(this[Keys.polaroidPhotos]),
             chatTextSize = this[Keys.chatTextSize] ?: d.chatTextSize,
             expandVoiceText = this[Keys.expandVoiceText] ?: d.expandVoiceText,
             showThought = this[Keys.showThought] ?: d.showThought,
             showTokenUsage = this[Keys.showTokenUsage] ?: d.showTokenUsage,
+            customHeaderName = this[Keys.customHeaderName] ?: d.customHeaderName,
+            customHeaderValue = this[Keys.customHeaderValue] ?: d.customHeaderValue,
+            sereinTabVisible = this[Keys.sereinTabVisible] ?: d.sereinTabVisible,
             messageRichText = this[Keys.messageRichText] ?: d.messageRichText,
             messageColors = this[Keys.messageColors] ?: d.messageColors,
             patVerb = this[Keys.patVerb]?.takeIf { it.isNotBlank() } ?: d.patVerb,
@@ -335,7 +501,11 @@ class SettingsRepository(private val context: Context) {
             speechVoice = this[Keys.speechVoice] ?: d.speechVoice,
             elevenVoice = this[Keys.elevenVoice] ?: d.elevenVoice,
             elevenModel = this[Keys.elevenModel] ?: d.elevenModel,
+            breezeVoice = this[Keys.breezeVoice] ?: d.breezeVoice,
             earVoice = this[Keys.earVoice] ?: d.earVoice,
+            islandEnabled = this[Keys.islandEnabled] ?: d.islandEnabled,
+            replyIslandEnabled = this[Keys.replyIslandEnabled] ?: d.replyIslandEnabled,
+            callRecording = this[Keys.callRecording] ?: d.callRecording,
         )
     }
 
@@ -343,7 +513,22 @@ class SettingsRepository(private val context: Context) {
         context.settingsStore.edit { prefs ->
             val next = transform(prefs.toSettings())
             prefs[Keys.userName] = next.userName
+            val me = MeProfile.normalized(next.me)
+            prefs[Keys.meNickname] = me.nickname
+            prefs[Keys.meBirthMonth] = me.birthMonth
+            prefs[Keys.meBirthDay] = me.birthDay
+            prefs[Keys.meCity] = me.city
+            prefs[Keys.meStage] = me.stage
+            prefs[Keys.meAbout] = me.about
             prefs[Keys.historySize] = next.historySize
+            prefs[Keys.recapSections] = encodeRecapSections(next.recapSections)
+            prefs[Keys.recapRule] = next.recapRule.take(RecapRules.RULE_MAX)
+            prefs[Keys.recapModel] = next.recapModel.trim().take(FEATURE_MODEL_MAX)
+            prefs[Keys.translateModel] = next.translateModel.trim().take(FEATURE_MODEL_MAX)
+            prefs[Keys.pictureRounds] = next.pictureRounds.coerceIn(0, 40)
+            prefs[Keys.recapTrigger] = next.recapTrigger
+            prefs[Keys.recapPercent] = next.recapPercent
+            prefs[Keys.contextWindow] = next.contextWindow
             prefs[Keys.glassMode] = next.glassMode.name
             prefs[Keys.glassAutoTint] = next.glassAutoTint
             if (next.wallpaper != null) prefs[Keys.wallpaper] = next.wallpaper else prefs.remove(Keys.wallpaper)
@@ -356,12 +541,30 @@ class SettingsRepository(private val context: Context) {
             // Always written, even when empty: "none" must not read back as "never set".
             prefs[Keys.tools] = encodeTools(next.tools)
             prefs[Keys.photoLibrary] = next.photoLibrary.name
+            prefs[Keys.imageModel] = next.imageModel.take(120)
+            prefs[Keys.imageBaseUrl] = next.imageBaseUrl.take(500)
+            if (next.userLooks.isNotEmpty()) prefs[Keys.userLooks] = encodePhotos(next.userLooks.take(LOOKS_MAX)) else prefs.remove(Keys.userLooks)
+            val looks = next.taLooks.filterValues { it.isNotEmpty() }
+            if (looks.isNotEmpty()) prefs[Keys.taLooks] = encodeLookMap(looks) else prefs.remove(Keys.taLooks)
             prefs[Keys.feedPhotoTas] = tuningJson.encodeToString(next.feedPhotoTas.filter { it > 0 }.sorted())
             prefs[Keys.weatherCity] = next.weatherCity
             if (next.userAvatar != null) prefs[Keys.userAvatar] = next.userAvatar else prefs.remove(Keys.userAvatar)
             prefs[Keys.persistentIncomingAlerts] = next.persistentIncomingAlerts
             prefs[Keys.chatAvatars] = next.chatAvatars
             prefs[Keys.avatarEachMessage] = next.avatarEachMessage
+            prefs[Keys.splitMode] = next.splitMode.id
+            prefs[Keys.avatarSquare] = next.avatarSquare
+            prefs[Keys.avatarCorner] = next.avatarCorner.coerceIn(0, 16)
+            if (next.userAvatarFrame != null) prefs[Keys.userAvatarFrame] = next.userAvatarFrame else prefs.remove(Keys.userAvatarFrame)
+            prefs[Keys.taAvatarFrames] = encodeVoices(next.taAvatarFrames)
+            val swapped = next.avatarSwapped.filter { it.toLongOrNull() != null }
+            if (swapped.isNotEmpty()) prefs[Keys.avatarSwapped] = swapped.joinToString(",") else prefs.remove(Keys.avatarSwapped)
+            if (next.albumNames.isNotEmpty()) prefs[Keys.albumNames] = encodeVoices(next.albumNames) else prefs.remove(Keys.albumNames)
+            prefs[Keys.avatarFrameFits] = encodeFrameFits(next.avatarFrameFits)
+            prefs[Keys.notePositions] = encodeVoices(next.notePositions)
+            if (next.diaryBackground != null) prefs[Keys.diaryBackground] = next.diaryBackground else prefs.remove(Keys.diaryBackground)
+            if (next.diaryPhotos.isNotEmpty()) prefs[Keys.diaryPhotos] = encodePhotoMonths(next.diaryPhotos) else prefs.remove(Keys.diaryPhotos)
+            if (next.polaroidPhotos.isNotEmpty()) prefs[Keys.polaroidPhotos] = encodePhotos(next.polaroidPhotos) else prefs.remove(Keys.polaroidPhotos)
             prefs[Keys.chatTextSize] = next.chatTextSize
             prefs[Keys.myBubbleTheme] = next.myBubbleTheme
             prefs[Keys.bubblePaddingX] = next.bubblePaddingX.coerceIn(6, 24)
@@ -374,6 +577,9 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.expandVoiceText] = next.expandVoiceText
             prefs[Keys.showThought] = next.showThought
             prefs[Keys.showTokenUsage] = next.showTokenUsage
+            prefs[Keys.customHeaderName] = next.customHeaderName
+            prefs[Keys.customHeaderValue] = next.customHeaderValue
+            prefs[Keys.sereinTabVisible] = next.sereinTabVisible
             prefs[Keys.messageRichText] = next.messageRichText
             prefs[Keys.messageColors] = next.messageColors
             prefs[Keys.patVerb] = next.patVerb
@@ -401,7 +607,11 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.speechVoice] = next.speechVoice
             prefs[Keys.elevenVoice] = next.elevenVoice
             prefs[Keys.elevenModel] = next.elevenModel
+            prefs[Keys.breezeVoice] = next.breezeVoice
             prefs[Keys.earVoice] = next.earVoice
+            prefs[Keys.islandEnabled] = next.islandEnabled
+            prefs[Keys.replyIslandEnabled] = next.replyIslandEnabled
+            prefs[Keys.callRecording] = next.callRecording
             // The MCP tool that could make the voice, gone with it.
             for (name in listOf("speech_mcp_server", "speech_mcp_tool", "speech_mcp_text_param", "speech_mcp_args")) {
                 prefs.remove(stringPreferencesKey(name))
@@ -469,6 +679,72 @@ internal fun encodeVoices(voices: Map<String, String>): String = tuningJson.enco
 
 internal fun decodeVoices(raw: String?): Map<String, String> =
     if (raw.isNullOrBlank()) emptyMap() else runCatching { tuningJson.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+
+/** How many face-lock references one face may have. */
+const val LOOKS_MAX = 3
+
+/** How long a model name typed into 功能模型 may be; the longest real one is well under this. */
+const val FEATURE_MODEL_MAX = 120
+
+/**
+ * Which model does the work that isn't the conversation.
+ *
+ * 前情提要的折叠与翻译都不需要对话那个贵的模型，但换一整套地址和 Key 也麻烦。这里只换
+ * 模型名：服务仍用这位 TA 的地址与 Key，所以填一个同一家服务里的便宜模型（例如
+ * deepseek-v3 / glm-4.6-flash）就能省下大半，填错也只是这一次请求失败，不影响聊天。
+ */
+object FeatureModel {
+    /** [configured] 是设置里填的，[follow] 是 TA 自己的对话模型；留空就跟随后者。 */
+    fun pick(configured: String, follow: String): String = configured.trim().ifEmpty { follow }
+}
+
+internal fun decodeLooks(raw: String?): List<String> = decodePhotos(raw).filter { UserAvatars.filename(it) != null }.take(LOOKS_MAX)
+
+internal fun encodeLookMap(looks: Map<String, List<String>>): String =
+    tuningJson.encodeToString(looks.mapValues { (_, v) -> v.filter { UserAvatars.filename(it) != null }.take(LOOKS_MAX) })
+
+internal fun decodeLookMap(raw: String?): Map<String, List<String>> =
+    if (raw.isNullOrBlank()) emptyMap() else runCatching { tuningJson.decodeFromString<Map<String, List<String>>>(raw) }
+        .getOrDefault(emptyMap()).mapNotNull { (k, v) ->
+            val files = v.filter { UserAvatars.filename(it) != null }.take(LOOKS_MAX)
+            if (files.isEmpty()) null else k to files
+        }.toMap()
+
+/** 拍立得相纸自定义图片列表，JSON 字符串数组。 */
+internal fun encodePhotos(photos: List<String>): String = tuningJson.encodeToString(photos)
+
+internal fun decodePhotos(raw: String?): List<String> =
+    if (raw.isNullOrBlank()) emptyList() else runCatching {
+        tuningJson.decodeFromString<List<String>>(raw).filter { it.isNotBlank() }
+    }.getOrDefault(emptyList())
+
+/** 每月一本的私藏照片，按 "yyyy-MM" 分组，JSON 一把存。 */
+internal fun encodePhotoMonths(map: Map<String, List<String>>): String =
+    tuningJson.encodeToString(map.mapValues { (_, v) -> v.filter { it.isNotBlank() } }.filterValues { it.isNotEmpty() })
+
+internal fun decodePhotoMonths(raw: String?): Map<String, List<String>> =
+    if (raw.isNullOrBlank()) emptyMap() else runCatching {
+        tuningJson.decodeFromString<Map<String, List<String>>>(
+            raw,
+        ).mapValues { (_, v) -> v.filter { it.isNotBlank() } }.filterValues { it.isNotEmpty() }
+    }.getOrDefault(emptyMap())
+
+/** Avatar-frame calibration, as JSON keyed by frame file name. */
+internal fun encodeFrameFits(fits: Map<String, AvatarFrameFit>): String =
+    tuningJson.encodeToString(fits.mapValues { it.value.normalized() })
+
+internal fun decodeFrameFits(raw: String?): Map<String, AvatarFrameFit> =
+    if (raw.isNullOrBlank()) emptyMap() else runCatching {
+        tuningJson.decodeFromString<Map<String, AvatarFrameFit>>(raw).mapValues { it.value.normalized() }
+    }.getOrDefault(emptyMap())
+
+internal fun encodeRecapSections(sections: List<RecapSection>): String =
+    tuningJson.encodeToString(RecapRules.normalized(sections))
+
+internal fun decodeRecapSections(raw: String?): List<RecapSection> =
+    if (raw.isNullOrBlank()) emptyList() else runCatching {
+        tuningJson.decodeFromString<List<RecapSection>>(raw)
+    }.getOrDefault(emptyList())
 
 // Stored by enum name, so a part removed in some later version is skipped, not an error.
 internal fun encodeTuning(map: Map<GlassPart, GlassTuning>): String =

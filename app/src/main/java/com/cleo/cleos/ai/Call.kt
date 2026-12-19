@@ -101,7 +101,8 @@ data class CallState(
  * made while the one before plays, so the first words come long before the answer is done.
  *
  * What both said goes into the conversation (ChatRepository.callLine): the TA remembers a call
- * like anything typed. The sound itself is not kept.
+ * like anything typed. The sound of it is kept too, when 通话录音 is on: one WAV per call, in
+ * the 收藏夹, to be listened to again.
  */
 class Calls(
     context: Context,
@@ -112,6 +113,7 @@ class Calls(
     private val transcriber: Transcriber,
     private val speaker: Speaker,
     private val scope: CoroutineScope,
+    private val recordings: com.cleo.cleos.data.CallRecordings,
     private val diagnostic: (String) -> Unit = {},
 ) {
     private val appContext = context.applicationContext
@@ -137,6 +139,10 @@ class Calls(
 
     @Volatile
     private var player: CallPlayer? = null
+
+    /** What is being kept of this call's sound, once it has been picked up. */
+    @Volatile
+    private var recording: CallRecording? = null
     private var clearing: Job? = null
 
     /** Rings the TA of [conversationId]; false while a call is on already. */
@@ -256,6 +262,11 @@ class Calls(
         val player = CallPlayer()
         this.mic = mic
         this.player = player
+        // One sound, two sources: the person from the microphone, the TA from the player. Tapped
+        // here rather than inside either so a call without recording pays nothing.
+        mic.onFrame = { frame, n -> recording?.mic(frame, n) }
+        player.onSound = { samples, rate -> recording?.sound(samples, rate) }
+        player.onCut = { recording?.cut() }
         val focus = Focus(appContext) { focus ->
             val held = focus != CallFocusState.Ready
             mic.held = held
@@ -365,8 +376,20 @@ class Calls(
                 this@Calls.mic = null
                 callInput = null
                 this@Calls.player = null
+                mic.onFrame = null
+                player.onSound = null
+                player.onCut = null
                 runCatching { mic.stop() }
                 runCatching { player.release() }
+                // Put away before the call row is closed, so a call that ends here still has
+                // its sound when the list is next opened.
+                val kept = recording
+                recording = null
+                if (kept != null) runCatching {
+                    val ms = kept.finish()
+                    if (kept.failed || ms < MIN_RECORDING_MS) kept.delete()
+                    else recordings.save(kept.companionId, kept.conversationId, kept.callId, kept.name, kept.startedAt, ms, kept.file.name)
+                }
                 focus.give()
                 input.close()
                 try { chat.endCall(conversationId, callId) }
@@ -466,10 +489,14 @@ class Calls(
                 }
                 launch {
                     for (text in pieces) {
-                        val words = CallSpeech.clean(text)
+                        // What the voice is given keeps its tone tags; what the caption and the
+                        // call's record keep is the same line without them, so a call log never
+                        // reads "[softly] 我在".
+                        val spoken = CallSpeech.clean(text, keepTags = true)
+                        val words = SpeechTags.strip(spoken)
                         if (words.isNotEmpty()) {
                             timing.first(CallTimingStage.FIRST_SEGMENT)
-                            sounds.send(voiced(s, words, timing))
+                            sounds.send(voiced(s, if (SpeechTags.supported(s)) spoken else words, words, timing))
                         }
                     }
                     sounds.close()
@@ -517,9 +544,9 @@ class Calls(
 
     private class Piece(val words: String, val pcm: FloatArray?, val rate: Int, val why: String? = null)
 
-    /** [words] in the TA's voice, as samples to play; what went wrong instead, when it can't be. */
-    private suspend fun voiced(s: AppSettings, words: String, timing: CallTiming): Piece = try {
-        val (bytes, mime) = timing.measure(CallTimingStage.SYNTHESIZE) { speaker.sound(s, words) }
+    /** [said] in the TA's voice, as samples to play; [words] is the same line as it is shown. */
+    private suspend fun voiced(s: AppSettings, said: String, words: String, timing: CallTiming): Piece = try {
+        val (bytes, mime) = timing.measure(CallTimingStage.SYNTHESIZE) { speaker.sound(s, said) }
         val pcm = timing.measure(CallTimingStage.DECODE) { withContext(Dispatchers.IO) {
             dir.mkdirs()
             val file = File(dir, "say_${System.nanoTime()}.${Speech.extension(mime)}")
@@ -571,6 +598,25 @@ class Calls(
         _state.update { it?.copy(answeredAt = at) }
         chat.callAnswered(callId, at)
         CallService.refresh(appContext)
+        beginRecording(callId, at)
+    }
+
+    /**
+     * Starts keeping the sound once the TA has picked up: from here the file is the call, not the
+     * ringing. Off when 通话录音 is turned off; otherwise one file per call, written as it goes.
+     */
+    private suspend fun beginRecording(callId: Long, at: Long) {
+        if (recording != null) return
+        val st = _state.value ?: return
+        if (!settings.current().callRecording) return
+        val companionId = withContext(Dispatchers.IO) { db.conversations().get(st.conversationId)?.companionId } ?: 0
+        val made = withContext(Dispatchers.IO) {
+            CallRecording(recordings.dir, companionId, st.conversationId, callId, st.name.ifBlank { "TA" }, at)
+        }
+        synchronized(this) {
+            // Two turns can be answered at once (the first words and the quiet line): one file.
+            if (recording == null) recording = made else made.delete()
+        }
     }
 
     private fun phase(p: CallPhase) {
@@ -626,6 +672,9 @@ class Calls(
         const val PROBLEM_SHOWN_MS = 4000L
         const val ENDED_SHOWN_MS = 1500L
         const val READ_MS_PER_CHAR = 160
+
+        /** Shorter than this and there was nothing to hear: the file is dropped, not listed. */
+        const val MIN_RECORDING_MS = 1500L
 
         /** How often a quiet line is looked at. */
         const val QUIET_CHECK_MS = 5_000L
@@ -712,9 +761,12 @@ object CallSpeech {
     /**
      * [text] as it can be said: no stickers, no emoji, no Markdown, and nothing in brackets that is
      * an action (（笑）, *摸摸头*). A longer bracket is something said in passing: its words stay.
+     * [keepTags] leaves the voice's tone tags ([softly], [laughs]) in, for the service to act on;
+     * what is shown drops them.
      */
-    fun clean(text: String): String {
+    fun clean(text: String, keepTags: Boolean = false): String {
         var t = StickerText.without(text)
+        if (!keepTags) t = SpeechTags.strip(t)
         // Bold is only emphasis; a word between single stars is an action, like one in brackets.
         t = BOLD.replace(t, "$1")
         t = STARRED.replace(t, "")
@@ -984,6 +1036,13 @@ private class PretendMic(private val file: File) : MicSource {
  */
 internal class CallPlayer {
     @Volatile var held = false
+
+    /** What is about to play, at its own rate: for keeping the call's sound. */
+    @Volatile var onSound: ((FloatArray, Int) -> Unit)? = null
+
+    /** Cut off: what had not been heard yet is not kept either. */
+    @Volatile var onCut: (() -> Unit)? = null
+
     @Volatile
     private var track: AudioTrack? = null
     private var rate = 0
@@ -997,6 +1056,8 @@ internal class CallPlayer {
     suspend fun play(samples: FloatArray, rate: Int): Boolean = withContext(Dispatchers.IO) {
         if (held) throw CancellationException("Call audio paused")
         val t = open(rate) ?: return@withContext false
+        // Where it is in the call, for the recording: laid down as it starts to play.
+        runCatching { onSound?.invoke(samples, rate) }
         val pcm = pcm16(samples, rate)
         val head = t.playbackHeadPosition
         val chunk = rate / 20
@@ -1044,6 +1105,7 @@ internal class CallPlayer {
 
     /** Quiet at once: what is queued is thrown away. */
     fun stop() {
+        runCatching { onCut?.invoke() }
         val t = track ?: return
         runCatching {
             t.pause()

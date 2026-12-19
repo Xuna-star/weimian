@@ -58,7 +58,7 @@ object WorldStudyMemory {
 
     /** Only current-book notes are carried between segments; unread source text is never included. */
     fun reading(owner: Long, article: WorldArticleEntity?, articles: List<WorldArticleEntity>, wishes: List<WorldWishEntity>,
-        notes: List<WorldNoteEntity>, memories: List<MemoryEntity> = emptyList()): JsonObject {
+        notes: List<WorldNoteEntity>): JsonObject {
         val all = books(owner, articles)
         val book = article?.takeIf { it.companionId == owner && it.space == "study" }?.let { a -> all.firstOrNull { b -> b.parts.any { it.id == a.id } } }
         val parts = book?.parts.orEmpty().associateBy { it.id }
@@ -76,11 +76,6 @@ object WorldStudyMemory {
         val related = wishes.filter { w -> w.companionId == owner && WorldWishes.valid(w.title, w.author, w.reason) &&
             (book == null || w.articleId in parts || listOf(w.title, w.catalogTitle).any { it.isNotBlank() && WorldWishes.identity(it) == WorldWishes.identity(book.title) }) }
             .sortedByDescending { it.handledAt ?: it.createdAt }.take(3)
-        val keywords = Regex("[\\p{L}\\p{N}]{4,}").findAll((book?.title.orEmpty() + " " + related.joinToString(" ") { it.title + " " + it.author })).map { it.value }.toList()
-        val readingWords = Regex("读书|阅读|书籍|文学|小说|作家|reading|books?|literature|novel", RegexOption.IGNORE_CASE)
-        val relevantMemory = memories.filter { m -> m.companionId == owner &&
-            (readingWords.containsMatchIn(m.name + " " + m.summary) || keywords.any { (m.name + " " + m.summary).contains(it, true) }) }
-            .sortedWith(compareByDescending<MemoryEntity> { it.pinned }.thenByDescending { it.updatedAt }).take(4)
         return buildJsonObject {
             put("book", book?.let(::bookRow) ?: JsonNull)
             put("previous_read_excerpt", previousExcerpt ?: JsonNull)
@@ -89,7 +84,6 @@ object WorldStudyMemory {
                 put("article_id", n.articleId); put("at", n.createdAt); put("from", n.fromOffset); put("to", n.toOffset)
                 put("note", clip(n.content, 420)); put("question", clip(n.question, 180))
             } }, 1800))
-            put("reading_preferences", bounded(relevantMemory.map { m -> buildJsonObject { put("name", clip(m.name, 80)); put("summary", clip(m.summary, 220)); put("time_state", MemoryContext.timing(m)) } }, 1200))
         }
     }
 }

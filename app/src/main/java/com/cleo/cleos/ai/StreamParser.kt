@@ -35,6 +35,10 @@ internal class StreamParser {
     private val think = ThinkSplitter()
     private val structure = StreamStructure()
 
+    /** The provider's finish reason, when it sends one. length/max_tokens means it was cut off. */
+    private var finishReason: String? = null
+    val lengthLimited: Boolean get() = finishReason in setOf("length", "max_tokens")
+
     fun diagnostic(): String = structure.diagnostic(calls.size)
 
     /** What the service said this request cost, once it has said it; null if it never does. */
@@ -51,6 +55,9 @@ internal class StreamParser {
         com.cleo.cleos.data.MessageUsages.parse(obj["usage"])?.let { usage = it }
         // A relay that ignores stream:true sends the whole reply as one JSON, under "message".
         val choice = obj["choices"]?.jsonArray?.firstOrNull()?.jsonObject
+        // Read the finish reason before the delta: the final chunk often has no delta at all,
+        // and returning early there would hide that the reply was cut off at the output limit.
+        (choice?.get("finish_reason") as? JsonPrimitive)?.contentOrNull?.let { finishReason = it }
         val delta = (choice?.get("delta") ?: choice?.get("message")) as? JsonObject
             ?: return emptyList()
         val events = ArrayList<ChatEvent>(2)
@@ -95,8 +102,12 @@ internal class StreamParser {
     /** What was still held back when the stream ended. */
     fun finish(): List<ChatEvent> = think.finish()
 
-    /** The calls, in order, once the stream is over. Pieces that never got a name are dropped. */
-    fun toolCalls(): List<ToolCall> = calls.values
+    /**
+     * The calls, in order, once the stream is over. Pieces that never got a name are dropped.
+     * If the reply was cut off at the output limit, arguments are unfinished — running them is
+     * exactly what makes the tool service reject them as incomplete — so none are returned.
+     */
+    fun toolCalls(): List<ToolCall> = if (lengthLimited) emptyList() else calls.values
         .filter { it.name.isNotEmpty() }
         .mapIndexed { i, p -> ToolCall(p.id.ifEmpty { "call_$i" }, p.name, p.arguments.toString(), p.googleThoughtSignature) }
 

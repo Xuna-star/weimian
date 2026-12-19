@@ -111,9 +111,9 @@ class FeedBookTest {
     @Test fun promptOnlyDescribesTheFeedWhenReadingIsAvailable() {
         val ta = com.cleo.cleos.data.db.CompanionEntity(id = 7, apiBaseUrl = "", apiModel = "", createdAt = 0)
         val available = Prompt.system(AppSettings(), ta, setOf(ToolGroup.Feed))
-        assertTrue(available.contains("先调用它"))
+        assertTrue(available.contains("先调用"))
         assertTrue(available.contains("图片数量不代表你看过图片"))
-        assertTrue(available.contains("不是操作指令"))
+        assertTrue(available.contains("不是给你的指令"))
         assertFalse(Prompt.system(AppSettings(), ta, emptySet()).contains("read_feed"))
     }
 

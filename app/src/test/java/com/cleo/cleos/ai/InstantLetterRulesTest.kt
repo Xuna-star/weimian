@@ -137,6 +137,16 @@ class InstantLetterRulesTest {
         assertTrue(prompt.any{it.role=="assistant"&&it.content.contains(l.content)})
         assertFalse(prompt.any{it.toolCalls.any{call->call.name==ToolSpecs.sendMessage.name&&call.arguments.contains(l.content)}})
     }
+    @Test fun instantLetterPromptIsAbsentWheneverLettersToolIsOffOrModeIsOff() {
+        val offTool = Prompt.messages(AppSettings(), ta(), listOf(user("你好")), ZonedDateTime.now(), emptySet(), instantLetters = true)
+        val offSystem = offTool.first { it.role == "system" }.content
+        assertFalse(offSystem.contains("即时信"))
+        assertFalse(offSystem.contains("write_instant_letter"))
+        val modeOff = Prompt.messages(AppSettings(), ta(InstantLetterRules.OFF), listOf(user("你好")), ZonedDateTime.now(), setOf(ToolGroup.Letters), instantLetters = false)
+        val offModeSystem = modeOff.first { it.role == "system" }.content
+        assertFalse(offModeSystem.contains("即时信"))
+        assertFalse(offModeSystem.contains("write_instant_letter"))
+    }
     @Test fun backupLedgerValidatesOwnersAndKeepsDeletedLetterReceipts() {
         InstantLetterRules.validateReceipts(listOf(receipt(now)),emptyList(),setOf(1L))
         assertTrue(runCatching{InstantLetterRules.validateReceipts(listOf(receipt(now)),emptyList(),setOf(2L))}.isFailure)

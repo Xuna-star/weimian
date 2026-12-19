@@ -2,6 +2,7 @@ package com.cleo.cleos.ui.letters
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.Canvas
@@ -25,7 +26,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -47,35 +51,102 @@ import com.cleo.cleos.ui.common.Avatar
 import com.cleo.cleos.ui.common.Dates
 import com.cleo.cleos.ui.common.appContainer
 import com.cleo.cleos.ui.common.avatarLetter
+import com.cleo.cleos.ui.theme.LocalSereinUi
+import com.cleo.cleos.ui.theme.SereinThemeStore
+import com.cleo.cleos.ui.theme.SereinUiThemes
+import com.cleo.cleos.ui.theme.glassPalette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** Uses each letter's frozen colours, independent of wallpaper and dark mode. */
+/** 原生磨砂玻璃信笺小卡：主题纸色玻璃底 + 旧金卷草、贝壳珍珠与心形宝石扣、玫瑰火漆。 */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun LetterEnvelope(letter: LetterEntity, from: String, modifier: Modifier = Modifier, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+    val context = LocalContext.current
     val theme = remember(letter.envelope) { InstantLetterData.theme(letter.envelope) ?: InstantLetterData.defaultEnvelope }
-    val ink = Color(theme.envelopeInk)
-    val motion=com.cleo.cleos.ui.common.systemMotionEnabled()
-    val fresh=remember(letter.id) { !letter.draft && System.currentTimeMillis()-(letter.deliverAt ?: letter.createdAt) in 0L..2500L }
-    val entry=remember(letter.id) {Animatable(if(fresh && motion)0f else 1f)}
-    LaunchedEffect(letter.id,motion) {if(!motion)entry.snapTo(1f) else entry.animateTo(1f,tween(260,easing=FastOutSlowInEasing))}
+    val ui = SereinUiThemes.of(SereinThemeStore.current(context))
+    val baseGlass = LocalGlassPalette.current
+    val glass = remember(ui, baseGlass) { ui.glassPalette(baseGlass) }
+    val motion = com.cleo.cleos.ui.common.systemMotionEnabled()
+    val fresh = remember(letter.id) { !letter.draft && System.currentTimeMillis() - (letter.deliverAt ?: letter.createdAt) in 0L..2500L }
+    val entry = remember(letter.id) { Animatable(if (fresh && motion) 0f else 1f) }
+    val opened = letter.readAt != null
+    LaunchedEffect(letter.id, motion) {
+        if (!motion) entry.snapTo(1f) else entry.animateTo(1f, tween(280, easing = FastOutSlowInEasing))
+    }
     // This runs after the transaction. It never delays delivery or disables the envelope.
-    Column(modifier.widthIn(max = 236.dp).graphicsLayer {
-        alpha=.78f+.22f*entry.value;translationY=(1f-entry.value)*8.dp.toPx();scaleY=.97f+.03f*entry.value
-    }.clip(RoundedCornerShape(22.dp))
-        .background(Color(theme.envelope)).envelopeTexture(theme).border(1.dp, ink.copy(alpha = .12f), RoundedCornerShape(22.dp))
-        .combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        EnvelopeArtwork(theme,letter.readAt != null,Modifier.fillMaxWidth().height(42.dp),fold=if(letter.author==LetterEntity.AUTHOR_ME)entry.value else 1f,sealSize=24.dp)
-        Text(letter.title.ifBlank { "一封信" }, color = ink, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
-            Text(from,modifier=Modifier.weight(1f,fill=false),color=ink.copy(alpha=.7f),fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-            Text(if(letter.author==LetterEntity.AUTHOR_ME) "已寄出" else if(letter.readAt==null) "未拆封" else "已拆封",color=ink.copy(alpha=.7f),fontSize=11.sp)
+    CompositionLocalProvider(
+        LocalGlassPalette provides glass,
+        LocalSereinUi provides ui,
+    ) {
+        GlassSurface(
+            modifier = modifier
+                .widthIn(max = 236.dp)
+                .graphicsLayer {
+                    alpha = .78f + .22f * entry.value
+                    translationY = (1f - entry.value) * 8.dp.toPx()
+                    scaleY = .97f + .03f * entry.value
+                }
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            style = if (letter.author == LetterEntity.AUTHOR_ME) glass.bubbleMine else glass.bubble,
+            shape = GlassShape.Rounded(22.dp),
+        ) {
+            val ink = if (letter.author == LetterEntity.AUTHOR_ME) glass.mineContent else glass.content
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                val lift by animateFloatAsState(if (opened) 1f else 0f, tween(if (motion) 280 else 0), label = "letter")
+                EnvelopeArtwork(theme, opened, Modifier.size(55.dp, 39.dp).graphicsLayer { rotationZ = -6f + 6f * lift },
+                    fold = entry.value, sealSize = 14.dp, palette = ui.envelopePalette())
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        letter.title.ifBlank { "一封信" },
+                        color = ink,
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            from,
+                            modifier = Modifier.weight(1f, fill = false),
+                            color = ink.copy(alpha = .72f),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Box(Modifier.size(4.dp).clip(CircleShape).background(ui.gem.copy(alpha = .92f)))
+                        Text(
+                            when {
+                                letter.author == LetterEntity.AUTHOR_ME -> "已寄出"
+                                opened -> "已拆封"
+                                else -> "未拆封"
+                            },
+                            color = ink.copy(alpha = .66f),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(3.dp).clip(CircleShape).background(ui.gold.copy(alpha = .85f)))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            Dates.chatStamp(letter.deliverAt ?: letter.createdAt),
+                            color = ink.copy(alpha = .58f),
+                            fontSize = 10.sp,
+                        )
+                    }
+                }
+            }
         }
-        Text(Dates.chatStamp(letter.deliverAt ?: letter.createdAt), color = ink.copy(alpha = .6f), fontSize = 10.sp)
     }
 }
 

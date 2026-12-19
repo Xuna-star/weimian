@@ -59,7 +59,7 @@ internal fun HttpPermissionControl(url: String, mcpId: String? = null) {
             Column(Modifier.heightIn(max = 540.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(13.dp)) {
                 Text("允许这个 HTTP 地址？", color = palette.content, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 Text(origin, color = palette.content, fontSize = 14.sp)
-                Text(if (mcpId == null) "聊天内容、记忆、图片和 API Key 可能被网络中间人读取或篡改。Key 在手机上加密保存，也不能保护 HTTP 传输。"
+                Text(if (mcpId == null) "聊天内容、图片和 API Key 可能被网络中间人读取或篡改。Key 在手机上加密保存，也不能保护 HTTP 传输。"
                     else "MCP 的 Token、请求头、工具参数和返回结果可能被网络中间人读取或篡改，工具描述也可能被替换。下单、付款等服务尤其需要谨慎。",
                     color = palette.content, fontSize = 14.sp, lineHeight = 21.sp)
                 Text("建议仅用于你信任的自建或局域网服务；公网接口优先使用 HTTPS。授权范围是这个主机和端口的所有路径，新的主机或端口需另行授权。",

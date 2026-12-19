@@ -137,15 +137,38 @@ internal object LoreSearch {
 object LoreDigest {
     /** How much of the list of titles goes along; past this only the count does, and the TA searches. */
     const val INDEX_MAX = 1_500
+    /** Cap on the always-on text so a few long entries can't eat the whole prompt. */
+    const val ALWAYS_MAX = 3_000
+    private const val ALWAYS_ENTRY_MAX = 900
 
     fun forChat(lore: List<LoreEntity>): String? {
         val shown = lore.filter { it.enabled }
         if (shown.isEmpty()) return null
+
+        // 常驻条目：正文每次都进提示词，不必等查询。关键词条目：只列名字，用到再查。
+        val always = shown.filter { it.mode == LoreEntity.MODE_ALWAYS }
+        val byKey = shown.filter { it.mode != LoreEntity.MODE_ALWAYS }
+        val alwaysText = buildString {
+            if (always.isNotEmpty()) {
+                append("以下设定每条对话都作数，直接照着说，不用再查：")
+                var used = 0
+                for (e in always) {
+                    val body = e.content.take(ALWAYS_ENTRY_MAX)
+                    if (used + body.length > ALWAYS_MAX) break
+                    append("\n【").append(e.title).append("】\n").append(body)
+                    if (e.content.length > ALWAYS_ENTRY_MAX) append("…")
+                    used += body.length
+                }
+            }
+        }
+
+        if (byKey.isEmpty()) return alwaysText.ifBlank { null }
+
         val head = "对方给你带了一份设定（世界书），那是你们所在的世界：里面的人、地方、称呼、规矩都以它为准。" +
             "用到的时候用 lore 工具查：给 search 一个词（人名、地名、称呼，或者别的设定里的说法），它会把原文给你。" +
             "查到就照原文说，别照着标题猜，也别编设定里没有的事；没说到的就当你不知道。"
         val list = buildString {
-            for ((book, entries) in shown.groupBy { it.book }) {
+            for ((book, entries) in byKey.groupBy { it.book }) {
                 append('\n')
                 if (book.isNotBlank()) append("《").append(book).append("》")
                 for (e in entries) {
@@ -155,7 +178,8 @@ object LoreDigest {
                 }
             }
         }
-        return if (list.length <= INDEX_MAX) "$head\n这份设定里有这些（只是名字，内容要查）：$list"
-        else "$head\n（设定里条目不少，共 ${shown.size} 条，不一一列了；用到哪个词就查哪个。）"
+        val keywordText = if (list.length <= INDEX_MAX) "$head\n这份设定里有这些（只是名字，内容要查）：$list"
+        else "$head\n（设定里条目不少，共 ${byKey.size} 条，不一一列了；用到哪个词就查哪个。）"
+        return if (alwaysText.isBlank()) keywordText else "$alwaysText\n\n$keywordText"
     }
 }

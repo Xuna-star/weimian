@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import com.cleo.cleos.ui.common.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -52,7 +55,7 @@ import com.cleo.cleos.glass.LocalGlassPalette
  * so beneath itself while the permission is missing.
  */
 @Composable
-internal fun AbilitiesPage(vm: SettingsViewModel, onOpenVoice: () -> Unit) {
+internal fun AbilitiesPage(vm: SettingsViewModel, onOpenVoice: () -> Unit, onOpenImageGen: () -> Unit = {}) {
     val palette = LocalGlassPalette.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -129,6 +132,33 @@ internal fun AbilitiesPage(vm: SettingsViewModel, onOpenVoice: () -> Unit) {
         }
         RowDivider(inset = 0.dp)
         ExplainedSwitch(
+            "拍照片和生图",
+            "生成 TA 的照片、你的照片、你们的合照，或别的画面",
+            "开启后，支持工具调用的 TA 可以用 generate_photo 画一张图发到聊天。生图用「生图设置」里填的模型和接口，按服务商自己的价格计费。锁脸：你上传的外貌参考图会随每一张涉及这张脸的生成请求发给生图接口，它存在本机、但要过服务商的服务器，请只上传你愿意交给该服务商的照片；生成「其他画面」时不带任何参考图。锁得多像取决于所用模型，没有绝对保证。只在普通聊天里可用。",
+            on(ToolGroup.ImageGen),
+        ) { vm.setTool(ToolGroup.ImageGen, it) }
+        // The model, the service and the references are a page of their own: all of it here made
+        // the abilities long to scroll for the next switch.
+        if (on(ToolGroup.ImageGen)) Under {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("生图设置 ›", selected = false, onClick = onOpenImageGen)
+                val unready = settings.imageModel.isBlank()
+                Text(
+                    if (unready) "还没填生图模型，TA 画不了" else "模型、接口和锁脸的参考图",
+                    color = if (unready) palette.error else palette.contentSecondary,
+                    fontSize = 12.sp, lineHeight = 17.sp,
+                )
+            }
+        }
+        RowDivider(inset = 0.dp)
+        ExplainedSwitch(
+            "共享相册",
+            "翻你们存的照片，也能把刚发的照片存进去",
+            "开启后，支持工具调用的 TA 能看共享相册的照片清单（编号、说明、日期）；想看画面时，会把挑中的照片（一次最多 3 张）发给聊天模型看，要求模型能看图，按服务商自己的价格计费。TA 也能把刚发到聊天里的照片（生成的或找到的）存进相册，附一句说明。照片存在这台手机上，只有被挑中的才会过服务商的服务器。这里是每位 TA 各自的相册，看不到别人的。",
+            on(ToolGroup.Album),
+        ) { vm.setTool(ToolGroup.Album, it) }
+        RowDivider(inset = 0.dp)
+        ExplainedSwitch(
             "看朋友圈",
             "聊到时查看 App 内的帖子和评论",
             "你问起或让 TA 看时，TA 可以读取这个 App 内共享的朋友圈和资讯话题。需要模型支持工具调用。这个入口只读，不会点赞、评论或发帖；与每位 TA 的「主动逛朋友圈」开关独立。图片需转发到聊天才能交给支持图片的模型查看。",
@@ -190,33 +220,12 @@ internal fun AbilitiesPage(vm: SettingsViewModel, onOpenVoice: () -> Unit) {
         ExplainedSwitch("待办", "帮你记下、查看、改日期、打勾", null, on(ToolGroup.Todos)) { vm.setTool(ToolGroup.Todos, it) }
         RowDivider(inset = 0.dp)
         ExplainedSwitch(
-            "记忆",
-            "记下关于你和它自己的事，下次还知道",
-            "TA 会自己记下关于你的事和它自己的事，下次还知道。在主页「记忆」里能看、能改、能钉住。开启后，书房阅读也会带上这位 TA 的少量相关读书偏好与记忆摘要，不携带整段聊天或记忆详情。",
-            on(ToolGroup.Memory),
-        ) { vm.setTool(ToolGroup.Memory, it) }
-        RowDivider(inset = 0.dp)
-        ExplainedSwitch(
             "查设定",
             "有世界观、人物这类设定时，TA 想用时自己去查",
             "你搬进来或自己写的设定（世界观、人物、地点这类），TA 不会一直背着，而是在聊到相关的话时自己去查那一条，" +
                 "照原文说。在「资料与性格」下面的「设定」里能看、能改。",
             on(ToolGroup.Lore),
         ) { vm.setTool(ToolGroup.Lore, it) }
-        RowDivider(inset = 0.dp)
-        ExplainedSwitch(
-            "写日记",
-            "在同一个本子里写自己的日记",
-            "TA 有自己的日记，写在同一个本子里，标着是 TA 写的；你能看，改不了。",
-            on(ToolGroup.AiDiary),
-        ) { vm.setTool(ToolGroup.AiDiary, it) }
-        RowDivider(inset = 0.dp)
-        ExplainedSwitch(
-            "读你的日记",
-            "你提到时去翻，小秘密除外",
-            "你提到日记里写过的事时，TA 可以去翻（小秘密除外）。日记最私密，所以默认关着。",
-            on(ToolGroup.Diary),
-        ) { vm.setTool(ToolGroup.Diary, it) }
         RowDivider(inset = 0.dp)
         ExplainedSwitch(
             "小秘密",
@@ -233,6 +242,25 @@ internal fun AbilitiesPage(vm: SettingsViewModel, onOpenVoice: () -> Unit) {
         ) { vm.setTool(ToolGroup.Letters, it) }
         if (on(ToolGroup.Letters)) {
             Under { LetterPace(settings, vm) }
+            // 内置的 read_diary / write_diary 已经删掉，日记读写交给外接的日记库（Serein），
+            // 那两件工具不受这里的开关管。剩下还能被这两个开关决定的地方只有一处：写信时
+            // 要不要把日记当素材带进去。所以它们不再摆在「记东西」里冒充工具开关，而是
+            // 缩到写信下面，说什么就是什么。
+            ExplainedSwitch(
+                "写信时翻你的日记",
+                "你写过的事，写信时想得起来",
+                "只在写信时用：把最近几天你写的日记（小秘密除外）带给 TA 当素材。聊天里 TA 不读你的日记——" +
+                    "聊天中的读写在日记库里（设置 › 日记库），不归这里管。关掉后写信只参考你们的聊天和来往的信。",
+                on(ToolGroup.Diary),
+            ) { vm.setTool(ToolGroup.Diary, it) }
+            RowDivider(inset = 0.dp)
+            ExplainedSwitch(
+                "写信时带上 TA 的日记",
+                "TA 写过的事，也会想起来",
+                "只在写信时用：TA 自己写过的日记会和你的日记一起当素材。TA 的日记由日记库写，" +
+                    "还没接的时候它没有可带的内容，这一项等于没开。",
+                on(ToolGroup.AiDiary),
+            ) { vm.setTool(ToolGroup.AiDiary, it) }
         }
     }
 
@@ -243,6 +271,7 @@ internal fun AbilitiesPage(vm: SettingsViewModel, onOpenVoice: () -> Unit) {
         if (on(ToolGroup.Weather)) {
             Under {
                 OutlinedTextField(
+                    shape = SettingsFieldShape,
                     value = vm.weatherCity,
                     onValueChange = { vm.weatherCity = it },
                     label = { Text("你在的城市") },
@@ -412,6 +441,7 @@ private fun VoicePanel(vm: SettingsViewModel, service: VoiceService, hasKey: Boo
         }
         VoiceService.Mossland -> hint("Key 在 Moss 开放平台（platform.mosi.cn）的 API Keys 里建。")()
         VoiceService.ElevenLabs -> hint("Key 在 ElevenLabs 的 Profile → API Keys 里建。填好 Key 可以点「列出我的声音」挑，不用自己找 Voice ID。")()
+        VoiceService.Breeze -> hint("Key 在 BreezeBlue 的开发者控制台里建。填好 Key 可以点「列出我的声音」挑，不用自己找 Voice ID。")()
         VoiceService.OpenAI -> hint("国内网络连不上 OpenAI，要能访问它才行。")()
         VoiceService.Other -> hint("别的平台只要兼容 OpenAI 的语音接口（/audio/speech）也能用，比如一些中转站：填地址、模型和声音。")()
     }
@@ -424,8 +454,8 @@ private fun VoicePanel(vm: SettingsViewModel, service: VoiceService, hasKey: Boo
             builtIn.forEach { v -> Chip(v.label, selected = current == v.id) { vm.pickVoice(service, v.id) } }
         }
     }
-    if (service == VoiceService.MiniMax || service == VoiceService.Mossland || service == VoiceService.ElevenLabs) {
-        val what = if (service == VoiceService.ElevenLabs) "列出我的声音" else "列出全部音色"
+    if (service == VoiceService.MiniMax || service == VoiceService.Mossland || service == VoiceService.ElevenLabs || service == VoiceService.Breeze) {
+        val what = if (service == VoiceService.ElevenLabs || service == VoiceService.Breeze) "列出我的声音" else "列出全部音色"
         Chip(if (vm.listingVoices) "正在列…" else what, selected = false) { vm.listVoices() }
         vm.listProblem?.let { Text(it, color = palette.error, fontSize = 12.sp, lineHeight = 17.sp) }
     }
@@ -436,6 +466,9 @@ private fun VoicePanel(vm: SettingsViewModel, service: VoiceService, hasKey: Boo
         VoiceService.ElevenLabs -> {
             Field("Voice ID", vm.elevenVoice, { vm.elevenVoice = it })
             Field("模型（不填就是 ${Speech.ELEVENLABS_MODEL}）", vm.elevenModel, { vm.elevenModel = it })
+        }
+        VoiceService.Breeze -> {
+            Field("Voice ID", vm.breezeVoice, { vm.breezeVoice = it })
         }
         VoiceService.Other -> {
             Field("接口地址", vm.speechBaseUrl, { vm.speechBaseUrl = it }, keyboardType = KeyboardType.Uri)
@@ -478,6 +511,7 @@ private fun VoiceListDialog(voices: List<VoiceOption>, current: String, onPick: 
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
+                    shape = SettingsFieldShape,
                     value = query,
                     onValueChange = { query = it },
                     placeholder = { Text("搜名字，比如 温柔、少女、男") },
@@ -505,7 +539,7 @@ private fun VoiceListDialog(voices: List<VoiceOption>, current: String, onPick: 
 
 /** The MCP services every TA can use the tools of, each switched on or off here, edited on its own page. */
 @Composable
-internal fun McpPage(vm: SettingsViewModel, onOpenMcp: (String) -> Unit) {
+internal fun McpPage(vm: SettingsViewModel, onOpenMcp: (String) -> Unit, onOpenMemory: () -> Unit) {
     val palette = LocalGlassPalette.current
     val servers by vm.mcpServers.collectAsStateWithLifecycle()
     Section("接上的服务") {
@@ -520,5 +554,19 @@ internal fun McpPage(vm: SettingsViewModel, onOpenMcp: (String) -> Unit) {
             McpRow(server, onOpen = { onOpenMcp(server.id) }) { vm.setMcpEnabled(server.id, it) }
         }
         Chip("添加一个服务", selected = false) { onOpenMcp("") }
+    }
+
+    // 记忆库是 Serein 这一个服务自己的面板：它也是 MCP，只是有单独一页看和改，所以收在这一行里。
+    val memory = servers.firstOrNull { it.id == com.cleo.cleos.data.SereinPanel.SERVER_ID }
+    ListCard("记忆库") {
+        Entry(
+            Icons.Rounded.AutoAwesome,
+            "记忆库（Serein）",
+            when {
+                memory == null || memory.url.isBlank() -> "还没连，点这里填地址和令牌"
+                !memory.enabled -> "已填地址，当前关着"
+                else -> "已连接，TA 记得的事都放在那边"
+            },
+        ) { onOpenMemory() }
     }
 }

@@ -23,11 +23,30 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.cleo.cleos"
         minSdk = 29
         targetSdk = 36
-        versionCode = 305
-        versionName = "0.42.25"
+        versionCode = 3
+        versionName = "1.0.2"
+    }
+
+    // Two editions share all code (neither hard-codes any private connection). They differ
+    // only in applicationId, app name and launcher icon.
+    flavorDimensions += "edition"
+    productFlavors {
+        create("weimian") {
+            dimension = "edition"
+            applicationId = "com.chat.cleos.xun"
+            // 覆盖安装需要更高的 versionCode。
+            versionCode = 38
+            versionName = "1.0.37"
+        }
+        create("guiting") {
+            dimension = "edition"
+            applicationId = "com.dorian.chat"
+            // 覆盖安装需要更高的 versionCode。
+            versionCode = 416
+            versionName = "0.44.5"
+        }
     }
 
     signingConfigs {
@@ -64,6 +83,11 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    // The street GLB is served straight from assets (openFd + Range), so it must stay uncompressed.
+    androidResources {
+        noCompress.add("glb")
     }
 }
 
@@ -108,6 +132,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
     implementation(libs.coil.compose)
+    // 叙事卷书堆为纯 Canvas 自绘 3D（自算透视投影），不再依赖 Filament。
 
     testImplementation(libs.junit)
 }

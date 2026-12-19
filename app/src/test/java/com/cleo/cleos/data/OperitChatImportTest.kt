@@ -31,7 +31,6 @@ class OperitChatImportTest {
         assertEquals(100L, file.chats[0].messages[0].at)
         assertEquals(280L, file.chats[1].messages[1].at)
         assertTrue(file.cards.isEmpty()) // A binding name is not a complete character card.
-        assertTrue(file.memories.isEmpty())
     }
 
     @Test
@@ -110,7 +109,6 @@ class OperitChatImportTest {
                 {"title":"归档","messages":[{"baseMessage":{"sender":"user","content":"你好"}}]}]}
             """.trimIndent(),
         )
-        assertEquals(1, file.memories.size)
         assertEquals("归档", file.chats.single().title)
     }
 

@@ -76,6 +76,10 @@ fun GlassTopBar(
     trailing: @Composable RowScope.() -> Unit = {},
     /** Makes the title a button, for example to open a menu anchored to [titleModifier]. */
     onTitleClick: (() -> Unit)? = null,
+    /** Makes the small line under the title a button of its own, for its own menu. */
+    onSubtitleClick: (() -> Unit)? = null,
+    /** Puts that small line beside the title instead of under it, so the capsule stays low. */
+    subtitleInline: Boolean = false,
     titleModifier: Modifier = Modifier,
     barHeight: Dp = TopBarHeight,
 ) {
@@ -98,19 +102,64 @@ fun GlassTopBar(
                     .then(
                         if (onTitleClick == null) Modifier else Modifier.clickable(interactionSource = null, indication = null, onClick = onTitleClick),
                     )
-                    .padding(horizontal = 18.dp, vertical = if (subtitle == null) 10.dp else 6.dp),
+                    .padding(
+                        horizontal = if (subtitleInline) 14.dp else 18.dp,
+                        vertical = when {
+                            subtitle == null -> 10.dp
+                            subtitleInline -> 9.dp
+                            else -> 6.dp
+                        },
+                    ),
             ) {
-                androidx.compose.foundation.layout.Column {
-                    Text(
-                        title,
-                        color = palette.content,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                val subtitleModifier = Modifier
+                    .then(
+                        if (onSubtitleClick == null) Modifier else Modifier
+                            .clickable(interactionSource = null, indication = null, onClickLabel = "选择模型", onClick = onSubtitleClick)
+                            .padding(vertical = 3.dp, horizontal = 4.dp),
                     )
-                    if (subtitle != null) {
-                        Text(subtitle, color = palette.contentSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle != null && subtitleInline) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            title,
+                            color = palette.content,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Text(
+                            subtitle,
+                            color = palette.contentSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = subtitleModifier,
+                        )
+                    }
+                } else {
+                    androidx.compose.foundation.layout.Column {
+                        Text(
+                            title,
+                            color = palette.content,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (subtitle != null) {
+                            Text(
+                                subtitle,
+                                color = palette.contentSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = subtitleModifier,
+                            )
+                        }
                     }
                 }
             }

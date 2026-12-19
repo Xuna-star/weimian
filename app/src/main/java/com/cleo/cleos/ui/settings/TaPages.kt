@@ -19,7 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material3.AlertDialog
+import com.cleo.cleos.ui.common.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -48,7 +48,12 @@ import com.cleo.cleos.ui.home.AvatarCropDialog
  * PersonaScreen), and, when there is more than one TA, deleting this one.
  */
 @Composable
-internal fun ProfilePage(vm: SettingsViewModel, onOpenPersona: () -> Unit, onLeave: () -> Unit) {
+internal fun ProfilePage(
+    vm: SettingsViewModel,
+    onOpenPersona: () -> Unit,
+    onOpenMe: () -> Unit,
+    onLeave: () -> Unit,
+) {
     val palette = LocalGlassPalette.current
     val companions by vm.companions.collectAsStateWithLifecycle()
     val ta = companions.firstOrNull { it.id == vm.companionId }
@@ -70,6 +75,40 @@ internal fun ProfilePage(vm: SettingsViewModel, onOpenPersona: () -> Unit, onLea
             }
         }
         Field("名字", vm.aiName, { vm.aiName = it })
+    }
+
+    // 你的名字原来在「聊天」页第一行，但那里一屏都是显示设置，填名字得先翻过字号和头像。
+    // 资料页既然管「谁是谁」，就放在这里。填的东西后来多到一页，这一行只留摘要，点开去写。
+    Section("你") {
+        val settings by vm.settings.collectAsStateWithLifecycle()
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(interactionSource = null, indication = null, onClickLabel = "打开", onClick = onOpenMe),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Avatar(settings.userAvatar, avatarLetter(vm.userName, "我"), 44.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    vm.userName.trim().ifEmpty { "我" },
+                    color = palette.content,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    vm.me.summary() ?: "名字、生日、城市，写给 TA 看的你",
+                    color = palette.contentSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.contentSecondary)
+        }
     }
 
     Section("性格") {
@@ -120,7 +159,7 @@ internal fun ProfilePage(vm: SettingsViewModel, onOpenPersona: () -> Unit, onLea
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("删除$name？") },
-            text = { Text("和${name}的所有对话、信、记忆、收藏，以及${name}写的日记会一起删掉，删了找不回来。你自己的日记和待办不受影响。") },
+            text = { Text("和${name}的所有对话、信、收藏，以及${name}写的日记会一起删掉，删了找不回来。你自己的日记和待办不受影响。") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
@@ -157,6 +196,18 @@ internal fun ModelPage(vm: SettingsViewModel) {
         )
     }
 
+    Section("自定义请求头") {
+        CustomHeaderFields(vm)
+        Text(
+            "和 Authorization 一起发给聊天接口的额外请求头，所有 TA 共用。留空就不发。" +
+                "只有中转站要求加头时才需要填，乱填会被对方拒绝。" +
+                "不能填 Authorization、Accept、Content-Type 这些 App 自己会发的头，填了不会生效。",
+            color = palette.contentSecondary,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+        )
+    }
+
     ListCard {
         ExplainedSwitch(
             "打电话、发语音时换个模型",
@@ -179,8 +230,19 @@ internal fun ModelPage(vm: SettingsViewModel) {
     }
 }
 
-/** The services there are presets for, the one in use marked. */
+/**
+ * The extra header's name and value, kept apart from each TA's connection because it is the
+ * same relay for all of them. Typed text is held here and written on every change, so what
+ * is sent is always what is on screen.
+ */
 @Composable
+private fun CustomHeaderFields(vm: SettingsViewModel) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    Field("名称", settings.customHeaderName, { vm.setCustomHeader(it, settings.customHeaderValue) })
+    Field("值", settings.customHeaderValue, { vm.setCustomHeader(settings.customHeaderName, it) })
+}
+
+/** The services there are presets for, the one in use marked. */@Composable
 private fun ServiceChips(fields: EndpointFields) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ApiPresets.all.forEach { p ->

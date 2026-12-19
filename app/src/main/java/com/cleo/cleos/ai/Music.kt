@@ -277,6 +277,8 @@ class PhoneMusic(private val context: Context) : MusicSource {
     private class Seen(val controller: MediaController) {
         var metadata: MediaMetadata? = controller.metadata
         var state: PlaybackState? = controller.playbackState
+        /** The song [state] was read for; a state from another one is not this song's place in it. */
+        var stateSong: String? = null
         lateinit var callback: MediaController.Callback
     }
 
@@ -320,6 +322,14 @@ class PhoneMusic(private val context: Context) : MusicSource {
         val artist = (own?.artist ?: m.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: m.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
             ?: m.description.subtitle?.toString()).orEmpty().trim()
         val state = seen.state
+        // A player sends the new song's metadata and its playback state in two separate callbacks,
+        // in no order it promises. Read together with the song before it, a new song would show at
+        // the old song's place — the line from its end, its button the wrong way round — until the
+        // next state came. Until then it is read as having just begun.
+        val identity = "$title|$artist|${m.getLong(MediaMetadata.METADATA_KEY_DURATION) / 1000}"
+        // A state read for the first time is as current as it gets; one read for another song is not.
+        val sameSong = seen.stateSong == null || seen.stateSong == identity
+        seen.stateSong = identity
         // What each player tells, for when a song's words or length come out wrong on some phone:
         // the names of what it sets, never what it sets them to; and whether it gave its own lyrics.
         val song = "${seen.controller.packageName}|$title|$artist"
@@ -340,9 +350,12 @@ class PhoneMusic(private val context: Context) : MusicSource {
             artist = artist,
             album = (own?.album ?: m.getString(MediaMetadata.METADATA_KEY_ALBUM)).orEmpty().trim(),
             durationMs = m.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0),
-            positionMs = state?.position?.coerceAtLeast(0) ?: 0,
-            at = state?.lastPositionUpdateTime?.takeIf { it > 0 } ?: SystemClock.elapsedRealtime(),
-            playing = state?.state == PlaybackState.STATE_PLAYING,
+            positionMs = if (sameSong) state?.position?.coerceAtLeast(0) ?: 0 else 0,
+            at = if (sameSong) state?.lastPositionUpdateTime?.takeIf { it > 0 } ?: SystemClock.elapsedRealtime()
+            else SystemClock.elapsedRealtime(),
+            // Loading the next song is not a pause: the bar would otherwise show "play" for the
+            // moment between two songs, and the TA would be told the music had stopped.
+            playing = state?.state == PlaybackState.STATE_PLAYING || state?.state == PlaybackState.STATE_BUFFERING,
             speed = state?.playbackSpeed?.takeIf { it > 0f } ?: 1f,
             art = m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: m.getBitmap(MediaMetadata.METADATA_KEY_ART)
                 ?: m.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON),

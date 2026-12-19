@@ -39,5 +39,5 @@
 - 设定多选操作栏固定在底部，切换 TA 时排除旧 Flow 的暂留条目并重置选择和搜索。
 - APK 签名验证通过，证书 SHA256 为 `19017bc504cabc4a40b407dba4d1239edd9854cdb7ace2fb451e06f9a0bd95be`，与既有包签名一致。
 - APK：8,806,691 字节；SHA256 `3ACF90F33EBF3D1DF3C5D1F5C1CBBCF747EE3DCCF9DD61AAE17C91995BFAA275`。
-- 桌面文件 `C:\Users\777i\Desktop\Cleos-0.41.72.apk`；0.41.71 保留于 `C:\Users\777i\Desktop\旧版本\Cleos-0.41.71.apk`。
+- 桌面文件 `<本机证据目录>`；0.41.71 保留于 `<本机证据目录>`。
 - 未安装到用户手机，未进行真机界面、实际误导入文件或用户 Claude 接口复测。源码改动保留在本地，未提交、未推送 GitHub，也未发布 Release。

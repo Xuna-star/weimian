@@ -9,6 +9,8 @@ import android.provider.Settings
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cleo.cleos.ui.common.GlassMenu
+import com.cleo.cleos.ui.common.GlassMenuRow
 import com.cleo.cleos.ui.common.appContainer
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
@@ -16,8 +18,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,7 +46,7 @@ internal fun FreeTopicSection(vm: SettingsViewModel) {
     val color = LocalGlassPalette.current.contentSecondary
     Section("想找你聊") {
         ExplainedSwitch("想找你聊", "不必先约好，TA 也可以自己想聊什么",
-            "默认关闭。开启后，TA 会偶尔看看最近的聊天和记忆，自行决定聊什么，也可以保持安静。与原来的提醒和「还有句话」分别设置。", vm.freeTopicEnabled) { vm.setFreeTopic(it) }
+            "默认关闭。开启后，TA 会偶尔看看最近的聊天，自行决定聊什么，也可以保持安静。与原来的提醒和「还有句话」分别设置。", vm.freeTopicEnabled) { vm.setFreeTopic(it) }
         if (vm.freeTopicEnabled) {
             Text("想找你聊的频率", color = LocalGlassPalette.current.content, fontSize = 14.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -116,9 +116,9 @@ private fun IncomingLimitChoice(title: String, value: String, options: List<Int>
         Text(title, modifier = Modifier.weight(1f), color = LocalGlassPalette.current.content, fontSize = 14.sp)
         Box {
             TextButton(onClick = { open = true }) { Text("$value ▾") }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            GlassMenu(expanded = open, onDismissRequest = { open = false }) {
                 options.forEach { option ->
-                    DropdownMenuItem(text = { Text(label(option)) }, onClick = { open = false; onPick(option) })
+                    GlassMenuRow(label(option)) { open = false; onPick(option) }
                 }
             }
         }

@@ -1,5 +1,7 @@
 package com.cleo.cleos.ui.settings
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
@@ -16,12 +19,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material3.AlertDialog
+import com.cleo.cleos.ui.common.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -34,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +74,7 @@ class LoreEditViewModel(private val c: AppContainer, startId: Long) : ViewModel(
     var book by mutableStateOf("")
     var title by mutableStateOf("")
     var keys by mutableStateOf("")
+    var mode by mutableStateOf(LoreEntity.MODE_KEYWORD)
     var content by mutableStateOf("")
     var enabled by mutableStateOf(true)
     var loaded by mutableStateOf(false)
@@ -87,6 +94,7 @@ class LoreEditViewModel(private val c: AppContainer, startId: Long) : ViewModel(
                 book = e.book
                 title = e.title
                 keys = LoreKeys.line(LoreKeys.decode(e.keys))
+                mode = if (e.mode == LoreEntity.MODE_ALWAYS) LoreEntity.MODE_ALWAYS else LoreEntity.MODE_KEYWORD
                 content = e.content
                 enabled = e.enabled
             }
@@ -110,6 +118,7 @@ class LoreEditViewModel(private val c: AppContainer, startId: Long) : ViewModel(
         val to = companionId
         val b = book.trim().take(BOOK_MAX)
         val k = LoreKeys.encode(LoreKeys.parse(keys))
+        val m = mode
         val on = enabled
         c.appScope.launch {
             val now = System.currentTimeMillis()
@@ -121,6 +130,7 @@ class LoreEditViewModel(private val c: AppContainer, startId: Long) : ViewModel(
                         title = t,
                         keys = k,
                         content = body.take(CONTENT_MAX),
+                        mode = m,
                         enabled = on,
                         source = LoreEntity.SOURCE_ME,
                         createdAt = now,
@@ -128,7 +138,7 @@ class LoreEditViewModel(private val c: AppContainer, startId: Long) : ViewModel(
                     ),
                 )
             } else {
-                val next = o.copy(book = b, title = t, keys = k, content = body.take(CONTENT_MAX), enabled = on)
+                val next = o.copy(book = b, title = t, keys = k, content = body.take(CONTENT_MAX), mode = m, enabled = on)
                 if (next != o) c.db.lore().update(next.copy(updatedAt = now))
             }
         }
@@ -141,6 +151,29 @@ class LoreEditViewModel(private val c: AppContainer, startId: Long) : ViewModel(
         /** Past this, one entry is a document rather than something a reply can quote. */
         private const val CONTENT_MAX = 20_000
     }
+}
+
+@Composable
+private fun ModeChip(
+    label: String,
+    selected: Boolean,
+    contentColor: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val palette = LocalGlassPalette.current
+    Text(
+        label,
+        color = if (selected) palette.content else contentColor.copy(alpha = 0.6f),
+        fontSize = 14.sp,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .selectable(selected = selected, onClick = onClick)
+            .background(if (selected) palette.content.copy(alpha = 0.16f) else palette.content.copy(alpha = 0.04f))
+            .padding(vertical = 10.dp),
+    )
 }
 
 @Composable
@@ -175,7 +208,6 @@ fun LoreEditScreen(id: Long, onBack: () -> Unit) {
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .imePadding()
                 .padding(start = 14.dp, end = 14.dp, top = statusTop + TopBarHeight + 10.dp, bottom = bottom + 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -202,14 +234,49 @@ fun LoreEditScreen(id: Long, onBack: () -> Unit) {
                 shape = GlassShape.Rounded(24.dp),
                 contentPadding = PaddingValues(16.dp),
             ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("注入方式", color = palette.content, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ModeChip(
+                            label = "关键词查",
+                            selected = vm.mode == LoreEntity.MODE_KEYWORD,
+                            contentColor = palette.content,
+                            modifier = Modifier.weight(1f),
+                            onClick = { vm.mode = LoreEntity.MODE_KEYWORD },
+                        )
+                        ModeChip(
+                            label = "每轮都带",
+                            selected = vm.mode == LoreEntity.MODE_ALWAYS,
+                            contentColor = palette.content,
+                            modifier = Modifier.weight(1f),
+                            onClick = { vm.mode = LoreEntity.MODE_ALWAYS },
+                        )
+                    }
+                    Text(
+                        if (vm.mode == LoreEntity.MODE_ALWAYS)
+                            "这一条的正文每轮都直接给 $ta，不用等他查。适合必须记住的少量关键设定；写长了会占掉聊天空间。"
+                        else "只把名字放进提示词，$ta 说到关键词时再用工具查正文。适合大多数设定。",
+                        color = palette.contentSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
+                }
+            }
+            GlassSurface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = GlassShape.Rounded(24.dp),
+                contentPadding = PaddingValues(16.dp),
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
+                        shape = SettingsFieldShape,
                         value = vm.content,
                         onValueChange = { vm.content = it.take(20_000) },
                         label = { Text("内容") },
                         placeholder = { Text("照原文写：$ta 查到这条时，看到的就是这一段") },
-                        minLines = 8,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(240.dp),
                     )
                     Text(
                         "${vm.content.length} 字",

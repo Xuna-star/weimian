@@ -14,6 +14,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.cleo.cleos.ui.common.GlassDialog
 import com.cleo.cleos.data.WorldReading
 import com.cleo.cleos.data.db.*
 import com.cleo.cleos.glass.LocalGlassPalette
@@ -82,8 +83,12 @@ internal fun WorldAlbumAutonomy(ta: CompanionEntity, albumRevision: Long, hasPho
         Text("关闭会停止本次并取消后续机会；角色或模型设置变化、恢复备份后，需要重新开启。", color = p.contentSecondary, fontSize = 12.sp, lineHeight = 20.sp)
         }
     }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("允许${ta.name.ifBlank { "TA" }}自己翻看相册？") },
-        text = { Text("TA 可以挑选你为它放进相册的照片，以及明确关联的手机图集范围。先发送候选的说明或图集名称与日期，由 TA 选一张，再把该照片发至当前配置的模型，需要支持看图。你可以随时关闭，感想只保存在这位 TA 的相册，不会自动分享。") },
-        confirmButton = { TextButton(onClick = { confirm = false; change(true) }) { Text("允许翻看") } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("暂不开启") } })
+    if (confirm) GlassDialog(
+        onDismissRequest = { confirm = false },
+        title = "允许${ta.name.ifBlank { "TA" }}自己翻看相册？",
+        message = "TA 可以挑选你为它放进相册的照片，以及明确关联的手机图集范围。先发送候选的说明或图集名称与日期，由 TA 选一张，再把该照片发至当前配置的模型，需要支持看图。你可以随时关闭，感想只保存在这位 TA 的相册，不会自动分享。",
+        confirmLabel = "允许翻看",
+        dismissLabel = "暂不开启",
+        onConfirm = { confirm = false; change(true) },
+    )
 }

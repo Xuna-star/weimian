@@ -70,9 +70,8 @@ object FeedAiRules {
         before.feedRssUrl == after.feedRssUrl && before.feedInterests == after.feedInterests
 
     fun system(ta: CompanionEntity, interests: String, allowPhoto: Boolean = false): String = """
-        你是${ta.name.ifBlank { "TA" }}。以下是你的角色设定：
-        ${ta.persona.take(10000)}
-        现在在你和朋友们的私人小广场，用自己的语气写短动态或回复，不是给用户写日记、信或客服答复。
+        ${ta.name.takeIf { it.isNotBlank() }?.let { "你是${it.trim()}。\n" }.orEmpty()}${ta.persona.take(10000)}
+        现在写一条短动态或回复，不是给用户写日记、信或客服答复。
         兴趣提示：${interests.take(300).ifBlank { "按你的设定选择自己感兴趣的话题" }}。
         可以有自己的偏好、幽默和观点，不必每句话围绕用户，也不要假装在现实里做过没做的事。
         日常灵感可以谈文化、技术、生活观察；没有提供资讯时，不要声称知道当前新闻、比分、股价或日期相关事实。

@@ -193,6 +193,7 @@ fun LoreScreen(onBack: () -> Unit, onOpen: (Long) -> Unit) {
             } else {
                 item(key = "find") {
                     OutlinedTextField(
+                        shape = SettingsFieldShape,
                         value = query,
                         onValueChange = { query = it },
                         label = { Text("找一条") },
@@ -235,7 +236,7 @@ fun LoreScreen(onBack: () -> Unit, onOpen: (Long) -> Unit) {
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "从别的 app 搬过来：支持角色卡（含 PNG 卡）、世界书、记忆库和聊天记录（含 Chatbox V3 ZIP 的文字内容）。" +
+                            "从别的 app 搬过来：支持角色卡（含 PNG 卡）、世界书和聊天记录（含 Chatbox V3 ZIP 的文字内容）。" +
                                 "文件里有角色卡，一张就新开一个 TA，里面的东西都归第一个；只是设定的话，搬进现在这个 TA。" +
                                 "已经有的条目不会重复进来。普通截图需要先提取文字；可直接导入的 PNG 角色卡要内嵌角色资料。",
                             color = palette.contentSecondary,
@@ -318,8 +319,10 @@ private fun LoreRow(e: LoreEntity, selecting: Boolean, selected: Boolean, busy: 
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    if (keys.isEmpty()) "没有关键词，只有说到「${e.title.ifBlank { "它" }}」时才可能查到" else keys.joinToString("、"),
-                    color = palette.contentSecondary,
+                    if (e.mode == LoreEntity.MODE_ALWAYS) "每轮都带 · ${keys.joinToString("、")}"
+                    else if (keys.isEmpty()) "没有关键词，只有说到「${e.title.ifBlank { "它" }}」时才可能查到"
+                    else keys.joinToString("、"),
+                    color = if (e.mode == LoreEntity.MODE_ALWAYS) palette.accentContent else palette.contentSecondary,
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

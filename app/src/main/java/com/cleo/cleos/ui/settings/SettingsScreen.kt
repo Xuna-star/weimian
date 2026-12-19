@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +19,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -32,7 +35,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -74,6 +76,9 @@ import kotlin.math.roundToInt
  * page is saved with the rest, a while after it stops changing (SettingsViewModel), and the
  * pickers and dialogs each page needs live with that page.
  */
+/** Which frame the calibration page is editing, plus the avatar to show it over. */
+private data class FrameFitTarget(val frame: String, val avatar: String?, val letter: String)
+
 @Composable
 fun SettingsScreen(
     start: SettingsPage?,
@@ -86,7 +91,24 @@ fun SettingsScreen(
 ) {
     val vm = appViewModel { SettingsViewModel(it) }
     var page by rememberSaveable { mutableStateOf(start) }
-    BackHandler(enabled = page != null) { page = null }
+    // A frame being calibrated: (frame file, avatar file, letter). Shown on its own full page.
+    var frameFit by remember { mutableStateOf<FrameFitTarget?>(null) }
+    BackHandler(enabled = frameFit == null && page != null) { page = null }
+    if (frameFit != null) {
+        val target = frameFit!!
+        val cur = vm.settings.value
+        FrameFitScreen(
+            frameFile = target.frame,
+            avatarFile = target.avatar,
+            letter = target.letter,
+            square = cur.avatarSquare,
+            corner = cur.avatarCorner,
+            initial = cur.avatarFrameFits[target.frame] ?: com.cleo.cleos.data.AvatarFrameFit.Default,
+            onSave = { vm.saveFrameFit(target.frame, it); frameFit = null },
+            onBack = { frameFit = null },
+        )
+        return
+    }
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // The list keeps its place while a page is open.
@@ -123,22 +145,43 @@ fun SettingsScreen(
             ) {
                 when (shown) {
                     null -> SettingsDirectory(vm, onOpenLore) { page = it }
-                    SettingsPage.Profile -> ProfilePage(vm, onOpenPersona = { onOpenPersona(vm.companionId) }, onLeave = onBack)
+                    SettingsPage.Profile -> ProfilePage(
+                        vm,
+                        onOpenPersona = { onOpenPersona(vm.companionId) },
+                        onOpenMe = { page = SettingsPage.Me },
+                        onLeave = onBack,
+                    )
+                    SettingsPage.Me -> MePage(vm)
                     SettingsPage.Model -> ModelPage(vm)
                     SettingsPage.Behavior -> BehaviorPage(vm)
-                    SettingsPage.Abilities -> AbilitiesPage(vm, onOpenVoice = { page = SettingsPage.Voice })
+                    SettingsPage.Abilities -> AbilitiesPage(
+                        vm,
+                        onOpenVoice = { page = SettingsPage.Voice },
+                        onOpenImageGen = { page = SettingsPage.ImageGen },
+                    )
+                    SettingsPage.ImageGen -> ImageGenPage(vm)
                     SettingsPage.Voice -> VoicePage(vm)
-                    SettingsPage.Mcp -> McpPage(vm, onOpenMcp)
-                    SettingsPage.Chat -> ChatPage(vm)
+                    SettingsPage.Mcp -> McpPage(vm, onOpenMcp, onOpenMemory = { page = SettingsPage.Memory })
+                    SettingsPage.Memory -> MemoryLibraryScreen()
+                    SettingsPage.Recap -> RecapPage(vm)
+                    SettingsPage.Features -> FeatureModelPage(vm)
+                    SettingsPage.Chat -> DisplayPage(vm) { file, avatar, letter ->
+                        frameFit = FrameFitTarget(file, avatar, letter)
+                    }
+                    SettingsPage.Calls -> CallsPage(vm)
                     SettingsPage.VoiceInput -> VoiceInputPage(vm)
                     SettingsPage.Look -> LookPage(vm, onOpenLab, onOpenBubbleLab)
                     SettingsPage.Data -> DataPage(vm)
-                    SettingsPage.About -> AboutPage()
+                    SettingsPage.About -> AboutPage(onOpenDiagnostics = { page = SettingsPage.Diagnostics })
+                    SettingsPage.Diagnostics -> DiagnosticsPage()
                 }
             }
         }
     }
 }
+
+/** Every field in the settings shares one corner: 4dp reads as a form, 14dp as the app. */
+internal val SettingsFieldShape = RoundedCornerShape(14.dp)
 
 /** A card of fields and words, [title] inside it: above it, it would be bare text on the wallpaper. */
 @Composable
@@ -149,8 +192,8 @@ internal fun Section(title: String?, content: @Composable ColumnScope.() -> Unit
         shape = GlassShape.Rounded(24.dp),
         contentPadding = PaddingValues(16.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (title != null) Text(title, color = palette.accentContent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (title != null) SectionLabel(title)
             content()
         }
     }
@@ -172,18 +215,14 @@ internal fun LetterPace(settings: AppSettings, vm: SettingsViewModel) {
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(
-            "TA 自己写信，两封至少隔 ${every.roundToInt()} 天",
-            color = palette.content,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-        )
-        Slider(
+        SettingSlider(
             value = every,
+            valueRange = 1f..14f,
+            step = 1f,
+            label = "TA 自己写信，两封至少隔",
+            valueText = { "${it.roundToInt()} 天" },
             onValueChange = { every = it },
             onValueChangeFinished = { vm.setLetterEveryDays(every.roundToInt()) },
-            valueRange = 1f..14f,
-            steps = 12,
         )
         Text(
             "隔够了也不一定写：这段时间聊过一阵，或者有新日记，TA 才会动笔。你寄的信，回信什么时候到在寄的时候选。",
@@ -233,6 +272,7 @@ internal fun Field(
     keyboardType: KeyboardType = KeyboardType.Text,
 ) {
     OutlinedTextField(
+        shape = SettingsFieldShape,
         value = value,
         onValueChange = onChange,
         label = { Text(label) },
@@ -243,19 +283,57 @@ internal fun Field(
 }
 
 /**
+ * A card's name: a short accent bar and the words. Without it the title is a line of small
+ * text floating over the card's top edge, and two cards in a row look like one.
+ */
+@Composable
+internal fun SectionLabel(title: String) {
+    val palette = LocalGlassPalette.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .width(3.dp)
+                .height(12.dp)
+                .background(palette.accent, RoundedCornerShape(2.dp)),
+        )
+        Spacer(Modifier.width(7.dp))
+        Text(title, color = palette.accentContent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/**
  * A plain pill, not glass: these sit on a glass card, and glass inside the page can only
  * see the wallpaper, so a glass chip here would look like a hole cut through the card.
+ *
+ * Filled with a soft gradient and outlined by a hairline rather than flat grey, so an
+ * unselected row of them reads as a set of buttons instead of dead text. Selected keeps the
+ * accent, a shade brighter at the top than the bottom.
  */
 @Composable
 internal fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
     val palette = LocalGlassPalette.current
     Box(
         Modifier
-            .background(if (selected) palette.accent else palette.content.copy(alpha = 0.07f), CircleShape)
+            .defaultMinSize(minHeight = 34.dp)
+            .background(
+                color = if (selected) palette.accent else palette.content.copy(alpha = 0.06f),
+                shape = CircleShape,
+            )
+            .border(
+                width = 0.5.dp,
+                color = if (selected) Color.Transparent else palette.content.copy(alpha = 0.12f),
+                shape = CircleShape,
+            )
             .clickable(interactionSource = null, indication = null, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 15.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = if (selected) Color.White else palette.content, fontSize = 14.sp)
+        Text(
+            text,
+            color = if (selected) Color.White else palette.content,
+            fontSize = 14.sp,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+        )
     }
 }
 

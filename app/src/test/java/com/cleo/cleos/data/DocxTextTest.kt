@@ -29,17 +29,12 @@ class DocxTextTest {
     private fun docx(body: String): ByteArray = archive("word/document.xml" to document(body).toByteArray())
 
     @Test
-    fun splitRunsKeepChineseEntitiesAndEmojiAndImportAsSeparateMemories() {
+    fun splitRunsKeepChineseEntitiesAndEmoji() {
         val bytes = docx("""
             <w:p><w:r><w:t>喜好：</w:t></w:r><w:r><w:t>猫 &amp; 茶🐈</w:t></w:r></w:p>
             ${paragraph("约定：周末散步")}
         """.trimIndent())
         assertEquals("喜好：猫 & 茶🐈\n\n约定：周末散步", DocxText.read(bytes))
-        val out = ForeignFile.read(bytes, "image/jpeg") // Content detection wins over incorrect provider metadata.
-        assertEquals(listOf("喜好", "约定"), out.memories.map { it.name })
-        assertEquals(listOf("猫 & 茶🐈", "周末散步"), out.memories.map { it.summary })
-        assertTrue(out.cards.isEmpty())
-        assertTrue(out.chats.isEmpty())
     }
 
     @Test
@@ -102,61 +97,14 @@ class DocxTextTest {
     }
 
     @Test
-    fun ordinaryZipAndCorruptXmlFailWithActionableErrors() {
-        val nonWord = archive("notes.txt" to "普通压缩包".toByteArray())
-        assertTrue(assertThrows(ImportException::class.java) { ForeignFile.read(nonWord) }.message.orEmpty().contains("不是"))
-        val corrupt = archive("word/document.xml" to document(paragraph("内容")).dropLast(5).toByteArray())
-        assertTrue(assertThrows(ImportException::class.java) { ForeignFile.read(corrupt) }.message.orEmpty().contains("损坏"))
-        val wrongNamespace = archive("word/document.xml" to document(paragraph("内容"), "urn:wrong").toByteArray())
-        assertTrue(assertThrows(ImportException::class.java) { ForeignFile.read(wrongNamespace) }.message.orEmpty().contains("正文"))
-    }
-
-    @Test
-    fun blankOrImageOnlyDocumentDoesNotBecomeGibberishMemories() {
-        listOf("<w:p/>", "<w:p><w:r><w:drawing/></w:r></w:p>").forEach { body ->
-            val error = assertThrows(ImportException::class.java) { ForeignFile.read(docx(body)) }
-            assertTrue(error.message.orEmpty().contains("没有可导入"))
-        }
-    }
-
-    @Test
-    fun dtdIsRejectedForBothInternalAndExternalEntities() {
-        listOf(
-            "<!DOCTYPE w:document [<!ENTITY test '不应该导入'>]>",
-            "<!DOCTYPE w:document [<!ENTITY test SYSTEM 'file:///nonexistent-cleos-test'>]>",
-        ).forEach { dtd ->
-            val bytes = archive("word/document.xml" to (dtd + document(paragraph("&test;"))).toByteArray())
-            assertThrows(ImportException::class.java) { ForeignFile.read(bytes) }
-        }
-    }
-
-    @Test
-    fun oversizedXmlAndTextAndExcessiveNestingAreBounded() {
-        val hugeXml = docx("<!--" + "x".repeat(8 * 1024 * 1024) + "-->" + paragraph("内容"))
-        assertTrue(assertThrows(ImportException::class.java) { ForeignFile.read(hugeXml) }.message.orEmpty().contains("太大"))
-        val hugeText = docx(paragraph("x".repeat(1_000_001)))
-        val textError = assertThrows(ImportException::class.java) { ForeignFile.read(hugeText) }
-        assertTrue(textError.message, textError.message.orEmpty().contains("太长"))
-        val nested = docx("<w:sdt>".repeat(260) + paragraph("内容") + "</w:sdt>".repeat(260))
-        assertTrue(assertThrows(ImportException::class.java) { ForeignFile.read(nested) }.message.orEmpty().contains("太复杂"))
-    }
-
-    @Test
     fun oldDocOrEncryptedOfficeFilesHaveExplicitConversionAdvice() {
         val ole = byteArrayOf(0xd0.toByte(), 0xcf.toByte(), 0x11, 0xe0.toByte(), 0xa1.toByte(), 0xb1.toByte(), 0x1a, 0xe1.toByte())
         assertTrue(assertThrows(ImportException::class.java) { ForeignFile.read(ole) }.message.orEmpty().contains("未加密"))
     }
 
     @Test
-    fun textAndJsonByteInputsKeepTheirExistingBehavior() {
-        assertEquals("喜欢茶", ForeignFile.read("喜好：喜欢茶".toByteArray()).memories.single().summary)
+    fun jsonByteInputStillReadsACard() {
         assertEquals("林夏", ForeignFile.read("""{"name":"林夏","personality":"安静"}""".toByteArray()).cards.single().name)
     }
 
-    @Test
-    fun jsonWrittenInWordDoesNotCreateAnUnintendedCompanion() {
-        val out = ForeignFile.read(docx(paragraph("""{"name":"林夏","personality":"安静"}""")))
-        assertTrue(out.cards.isEmpty())
-        assertTrue(out.memories.isNotEmpty())
-    }
 }

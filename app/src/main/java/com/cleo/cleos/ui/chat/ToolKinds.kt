@@ -19,11 +19,11 @@ internal object ToolKinds {
         ToolSpecs.addTodo.name to ToolKind.Todo,
         ToolSpecs.listTodos.name to ToolKind.Todo,
         ToolSpecs.updateTodo.name to ToolKind.Todo,
-        ToolSpecs.readDiary.name to ToolKind.Diary,
-        ToolSpecs.writeDiary.name to ToolKind.Diary,
+        // 内置的日记工具已经删了，这两行留给旧消息：翻旧聊天时那一行仍然是日记图标。
+        "read_diary" to ToolKind.Diary,
+        "write_diary" to ToolKind.Diary,
         ToolSpecs.listSecrets.name to ToolKind.Secret,
         ToolSpecs.requestSecret.name to ToolKind.Secret,
-        ToolSpecs.memory.name to ToolKind.Memory,
         ToolSpecs.recallWorld.name to ToolKind.Memory,
         ToolSpecs.readLetters.name to ToolKind.Letter,
         ToolSpecs.setMyAvatar.name to ToolKind.Avatar,
@@ -38,6 +38,10 @@ internal object ToolKinds {
         ToolSpecs.musicControl.name to ToolKind.Music,
         ToolSpecs.searchPhotos.name to ToolKind.Outside,
         ToolSpecs.sharePhoto.name to ToolKind.Outside,
+        ToolSpecs.generatePhoto.name to ToolKind.Outside,
+        ToolSpecs.listAlbum.name to ToolKind.Outside,
+        ToolSpecs.seeAlbumPhoto.name to ToolKind.Outside,
+        ToolSpecs.addToAlbum.name to ToolKind.Outside,
     )
 
     /** The kind of a tool by the name the model called it: services the person added (mcp_…) are all one kind. */

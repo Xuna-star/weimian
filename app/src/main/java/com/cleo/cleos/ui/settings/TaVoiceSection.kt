@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.cleo.cleos.ai.*
 import com.cleo.cleos.data.AppSettings
+import com.cleo.cleos.data.SecretStore
 import com.cleo.cleos.data.db.CompanionEntity
 import com.cleo.cleos.glass.*
 import com.cleo.cleos.ui.common.appContainer
@@ -78,8 +79,8 @@ private fun TaVoiceEditor(ta: CompanionEntity, settings: AppSettings, service: V
             Speech.builtIn(service).forEach { option -> Chip(option.label, selected = voice == option.id) { if (!busy) choose(option.id) } }
         }
         OutlinedTextField(voice, { if (!busy) choose(it) }, label = { Text("这位 TA 的音色 ID") },
-            singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
-        if (service in setOf(VoiceService.MiniMax, VoiceService.Mossland, VoiceService.ElevenLabs)) {
+            singleLine = true, enabled = !busy, shape = SettingsFieldShape, modifier = Modifier.fillMaxWidth())
+        if (service in setOf(VoiceService.MiniMax, VoiceService.Mossland, VoiceService.ElevenLabs, VoiceService.Breeze)) {
             Chip(if (listing) "正在列出…" else "从音色列表里选", selected = false) { if (!busy) {
                 stopPreview(); listing = true; result = null
                 work.launch {
@@ -90,6 +91,7 @@ private fun TaVoiceEditor(ta: CompanionEntity, settings: AppSettings, service: V
                 }
             } }
         }
+        chosen?.let { VoiceKeyEditor(service, it) }
     }
     if (dirty) Text("尚未保存 · 试听不会改变配置", color = palette.contentSecondary, fontSize = 12.sp)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -133,6 +135,53 @@ private fun TaVoiceEditor(ta: CompanionEntity, settings: AppSettings, service: V
     voices?.let { choices -> TaVoiceList(choices, { choose(it.id); voices = null }, { voices = null }) }
 }
 
+/**
+ * The key that belongs to one voice alone: the same provider (ElevenLabs and the like) can then be
+ * used with a different key per voice, so one account's quota is split instead of shared. Left
+ * empty, the voice uses the provider's shared key. Filed encrypted, never in a backup.
+ */
+@Composable
+private fun VoiceKeyEditor(service: VoiceService, voice: String) {
+    val palette = LocalGlassPalette.current
+    val c = appContainer()
+    val work = rememberCoroutineScope()
+    val savedFlow = remember(service, voice) {
+        c.secrets.secret(SecretStore.voiceKeyName(service.key, voice))
+    }
+    val saved by savedFlow.collectAsState(initial = null)
+    var input by remember(service, voice) { mutableStateOf("") }
+    var note by remember(service, voice) { mutableStateOf<String?>(null) }
+
+    Text("这个音色的专属 Key（可选）", color = palette.content, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    Text(
+        "同一个平台给不同音色配不同的 Key，可以把额度分开用。留空就用上面共用的 Key。",
+        color = palette.contentSecondary, fontSize = 12.sp, lineHeight = 17.sp,
+    )
+    SecretKeyField(
+        value = input,
+        onValueChange = { input = it },
+        hasSavedKey = !saved.isNullOrEmpty(),
+        contextKey = listOf(service, voice),
+        label = "这个音色的 Key",
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Chip("保存这个音色的 Key", selected = input.isNotBlank()) {
+            if (input.isNotBlank()) work.launch {
+                c.secrets.setVoiceKey(service.key, voice, input)
+                input = ""
+                note = "已保存：这个音色以后用单独的 Key"
+            }
+        }
+        if (!saved.isNullOrEmpty()) Chip("改回共用 Key", selected = false) {
+            work.launch {
+                c.secrets.setVoiceKey(service.key, voice, null)
+                note = "已改回共用 Key"
+            }
+        }
+    }
+    note?.let { Text(it, color = palette.contentSecondary, fontSize = 12.sp) }
+}
+
 @Composable
 private fun TaVoiceList(voices: List<VoiceOption>, onChoose: (VoiceOption) -> Unit, onDismiss: () -> Unit) {
     val palette = LocalGlassPalette.current
@@ -142,7 +191,7 @@ private fun TaVoiceList(voices: List<VoiceOption>, onChoose: (VoiceOption) -> Un
         GlassSurface(Modifier.fillMaxWidth(), style = palette.card, contentPadding = PaddingValues(20.dp)) {
             Column(Modifier.heightIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("选专属音色", color = palette.content, fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
-                OutlinedTextField(query, { query = it }, label = { Text("搜索名字或 ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(query, { query = it }, label = { Text("搜索名字或 ID") }, singleLine = true, shape = SettingsFieldShape, modifier = Modifier.fillMaxWidth())
                 LazyColumn(Modifier.weight(1f, fill = false)) {
                     items(shown, key = { it.id }) { option ->
                         Column(Modifier.fillMaxWidth().clickable { onChoose(option) }.padding(vertical = 10.dp)) {

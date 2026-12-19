@@ -1,5 +1,6 @@
 package com.cleo.cleos.ui.world
 
+import com.cleo.cleos.ui.common.GlassDialog
 import com.cleo.cleos.ui.common.TabScrollColumn
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
@@ -65,22 +66,28 @@ internal fun WorldBookmarkAction(ta: CompanionEntity, article: WorldArticleEntit
     var saving by remember { mutableStateOf(false) }; var message by remember { mutableStateOf("") }
     TextButton(onClick = { show = true }) { Text("在这里留书签") }
     if (message.isNotEmpty()) Text(message, color = p.contentSecondary, fontSize = 12.sp)
-    if (show) AlertDialog(onDismissRequest = { if (!saving) show = false }, title = { Text("留一枚书签") }, text = {
+    if (show) GlassDialog(
+        onDismissRequest = { if (!saving) show = false },
+        title = "留一枚书签",
+        confirmLabel = if (saving) "正在保存…" else "保存书签",
+        confirmEnabled = !saving,
+        onConfirm = {
+            saving = true
+            scope.launch {
+                try { c.world.bookmark(ta.id, ta.createdAt, article.id, article.fingerprint, offset, label); message = "已留在「我的书签」"; show = false }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { message = "书签没有保存，读物可能已变化或书签已满"; show = false }
+                finally { saving = false }
+            }
+        },
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("从这段开头回看，只记录你的位置，不改变 TA 的阅读进度。")
             Text(WorldShelfData.preview(article.content, offset), fontSize = 13.sp)
             OutlinedTextField(label, { if (it.length <= 80) label = it }, label = { Text("书签名称（选填）") }, singleLine = true, enabled = !saving)
             Text("保存在这位 TA 的书房，可随备份带走；名称不会发给模型。同位置再次保存会更新名称。", fontSize = 12.sp)
         }
-    }, confirmButton = { TextButton(enabled = !saving, onClick = {
-        saving = true
-        scope.launch {
-            try { c.world.bookmark(ta.id, ta.createdAt, article.id, article.fingerprint, offset, label); message = "已留在「我的书签」"; show = false }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { message = "书签没有保存，读物可能已变化或书签已满"; show = false }
-            finally { saving = false }
-        }
-    }) { Text(if (saving) "正在保存…" else "保存书签") } }, dismissButton = { TextButton(enabled = !saving, onClick = { show = false }) { Text("取消") } })
+    }
 }
 
 @Composable
@@ -113,10 +120,19 @@ internal fun WorldBookmarks(ta: CompanionEntity?, articles: List<WorldArticleEnt
             }
         }
     }
-    deleting?.let { mark -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text("移除这枚书签？") }, text = { Text("原文、TA 的阅读位置和笔记保持。") },
-        confirmButton = { TextButton(onClick = { deleting = null; ta?.let { target -> scope.launch {
-            try { c.world.deleteBookmark(target.id, target.createdAt, mark) }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { error = "书签已经变化，请重新打开后再试" }
-        } } }) { Text("移除", color = p.error) } }, dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } }) }
+    deleting?.let { mark -> GlassDialog(
+        onDismissRequest = { deleting = null },
+        title = "移除这枚书签？",
+        message = "原文、TA 的阅读位置和笔记保持。",
+        confirmLabel = "移除",
+        danger = true,
+        onConfirm = {
+            deleting = null
+            ta?.let { target -> scope.launch {
+                try { c.world.deleteBookmark(target.id, target.createdAt, mark) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { error = "书签已经变化，请重新打开后再试" }
+            } }
+        },
+    ) }
 }

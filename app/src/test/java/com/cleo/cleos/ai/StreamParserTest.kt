@@ -214,8 +214,8 @@ class StreamParserTest {
 class RequestBodyTest {
     private val call = ToolCall("call_1", "add_todo", """{"title":"交报告"}""")
 
-    private fun body(messages: List<ApiMessage>, tools: List<ToolSpec> = emptyList()): JsonObject =
-        Json.parseToJsonElement(requestBody("m", messages, tools).toString()).jsonObject
+    private fun body(messages: List<ApiMessage>, tools: List<ToolSpec> = emptyList(), model: String = "deepseek-v4-flash"): JsonObject =
+        Json.parseToJsonElement(requestBody(model, messages, tools).toString()).jsonObject
 
     @Test
     fun aCallWithoutWordsGoesBackWithNullContentAndItsResultFollows() {
@@ -271,7 +271,7 @@ class RequestBodyTest {
             ApiMessage("assistant", "", listOf(call), reasoning = "想了想"),
             ApiMessage("tool", "已添加", toolCallId = "call_1"),
         )
-        val on = Json.parseToJsonElement(requestBody("m", messages, emptyList(), thinking = true).toString()).jsonObject
+        val on = Json.parseToJsonElement(requestBody("deepseek-v4-flash", messages, emptyList(), thinking = true).toString()).jsonObject
         assertEquals("enabled", on["thinking"]!!.jsonObject["type"]!!.jsonPrimitive.content)
         val sent = on["messages"]!!.jsonArray.map { it.jsonObject }
         assertEquals("", sent[2]["reasoning_content"]!!.jsonPrimitive.content)

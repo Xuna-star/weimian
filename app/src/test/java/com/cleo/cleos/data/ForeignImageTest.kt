@@ -44,8 +44,9 @@ class ForeignImageTest {
     }
 
     @Test
-    fun ordinaryTextBeginningWithBmpLettersIsStillText() {
-        assertEquals("BMP 是一种图片格式", ForeignFile.read("说明：BMP 是一种图片格式".toByteArray(), "text/plain").memories.single().summary)
-        assertTrue(ForeignFile.read("BM 是名字的缩写".toByteArray()).memories.isNotEmpty())
+    fun ordinaryTextBeginningWithBmpLettersIsNotTakenForAnImage() {
+        // Plain text is no longer read as memory, but it must still not be mistaken for a picture.
+        assertThrows(ImportException::class.java) { ForeignFile.read("说明：BMP 是一种图片格式".toByteArray(), "text/plain") }
+        assertThrows(ImportException::class.java) { ForeignFile.read("BM 是名字的缩写".toByteArray()) }
     }
 }

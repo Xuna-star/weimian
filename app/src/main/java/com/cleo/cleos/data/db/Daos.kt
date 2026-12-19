@@ -3,6 +3,7 @@ package com.cleo.cleos.data.db
 import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
@@ -96,6 +97,10 @@ interface ConversationDao {
     @Query("UPDATE conversations SET title = :title WHERE id = :id")
     suspend fun rename(id: Long, title: String)
 
+    /** The Serein window this conversation is; null to stop sending one (see /resume). */
+    @Query("UPDATE conversations SET sereinWindowId = :windowId WHERE id = :id")
+    suspend fun setSereinWindow(id: Long, windowId: String?)
+
     @Query("UPDATE conversations SET followUpMessageId = :anchor, followUpAt = :at WHERE id = :id")
     suspend fun planFollowUp(id: Long, anchor: Long, at: Long)
 
@@ -151,6 +156,31 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY createdAt, id")
     fun observe(conversationId: Long): Flow<List<MessageEntity>>
 
+    /**
+     * What is still sent verbatim: everything after the recap's cut. The part before it is not
+     * loaded at all unless the person asks to see it again (see ChatRows.RecapMark).
+     */
+    @Query(
+        "SELECT * FROM messages WHERE conversationId = :conversationId " +
+            "AND (createdAt > :at OR (createdAt = :at AND id > :id)) ORDER BY createdAt, id",
+    )
+    fun observeAfter(conversationId: Long, at: Long, id: Long): Flow<List<MessageEntity>>
+
+    /** How many messages the recap took in, so its mark can say so without reading them. */
+    @Query(
+        "SELECT COUNT(*) FROM messages WHERE conversationId = :conversationId " +
+            "AND (createdAt < :at OR (createdAt = :at AND id <= :id))",
+    )
+    fun observeFolded(conversationId: Long, at: Long, id: Long): Flow<Int>
+
+    /**
+     * The text of one call, in order: every line the call wrote as it went — what the person
+     * said, made out by the transcriber, and what the TA answered. The sound is kept beside it
+     * (call_recordings), so a recording can be read when it cannot be heard.
+     */
+    @Query("SELECT * FROM messages WHERE call = :callId AND role IN ('user', 'assistant') AND content != '' ORDER BY createdAt, id")
+    fun observeCallLines(callId: Long): Flow<List<MessageEntity>>
+
     @Query("SELECT * FROM messages WHERE id = :id")
     suspend fun get(id: Long): MessageEntity?
 
@@ -164,6 +194,10 @@ interface MessageDao {
 
     @Query("UPDATE messages SET error = :error WHERE id = :id")
     suspend fun setError(id: Long, error: String?)
+
+    /** Changing what the TA said or thought: the stored turn only, nothing sent. */
+    @Query("UPDATE messages SET content = :content, thought = :thought WHERE id = :id")
+    suspend fun setAssistantEdit(id: Long, content: String, thought: String?)
 
     /** The person's latest message with pictures in a conversation: what "this photo" means. */
     @Query(
@@ -226,6 +260,10 @@ interface MessageDao {
     /** A run of pats grown by one: its record, and the time it was last patted. */
     @Query("UPDATE messages SET content = :content, createdAt = :at WHERE id = :id")
     suspend fun setPat(id: Long, content: String, at: Long)
+
+    /** The newest picture in a conversation: what 放进共享相册 takes when the model says 那张. */
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND images IS NOT NULL AND images != '' AND images != '[]' ORDER BY createdAt DESC, id DESC LIMIT 1")
+    suspend fun lastPicture(conversationId: Long): MessageEntity?
 
     /** The newest [limit] messages, newest first. Callers reverse them for the API. */
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY createdAt DESC, id DESC LIMIT :limit")
@@ -717,4 +755,19 @@ interface TodoDao {
 
     @Query("DELETE FROM todos")
     suspend fun clear()
+}
+
+@Dao
+interface InteractionDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(event: InteractionEntity): Long
+
+    @Query("SELECT * FROM interactions WHERE conversationId = :conversationId AND createdAt >= :since ORDER BY createdAt, id")
+    suspend fun recent(conversationId: Long, since: Long): List<InteractionEntity>
+
+    @Query("SELECT * FROM interactions WHERE conversationId = :conversationId ORDER BY createdAt, id")
+    suspend fun allFor(conversationId: Long): List<InteractionEntity>
+
+    @Query("DELETE FROM interactions WHERE conversationId = :conversationId")
+    suspend fun deleteFor(conversationId: Long)
 }

@@ -39,6 +39,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -54,7 +55,7 @@ import com.cleo.cleos.ui.chat.ChatTab
 import com.cleo.cleos.ui.common.appContainer
 import com.cleo.cleos.ui.common.LocalTabBarScrollBehavior
 import com.cleo.cleos.ui.common.TabBarScrollBehavior
-import com.cleo.cleos.ui.records.RecordsTab
+import com.cleo.cleos.ui.records.MemoryRoomTab
 import com.cleo.cleos.ui.home.HomeTab
 import com.cleo.cleos.ui.icons.LucideTabIcons
 import com.cleo.cleos.ui.settings.SettingsPage
@@ -65,12 +66,26 @@ import com.cleo.cleos.ui.world.WorldTab
  */
 private val TabBarReserve = 88.dp
 internal val MainTabBarSideInset = 18.dp
+// Real page indices behind the bar. Hiding 细雨 only removes its tab; the pages keep these
+// indices so the slide/state code below never has to renumber anything.
+private const val TAB_CHAT = 0
+private const val TAB_SEREIN = 1
+private const val TAB_WORLD = 2
+private const val TAB_HOME = 3
+
 internal val MainTabs = listOf(
     GlassTab("聊天", LucideTabIcons.MessageCircle),
-    GlassTab("记录", LucideTabIcons.Notebook),
+    GlassTab("细雨", LucideTabIcons.Notebook),
     GlassTab("世界", LucideTabIcons.Globe),
     GlassTab("主页", LucideTabIcons.House),
 )
+
+/** 未眠包里细雨可以被设置关掉：返回 (可见 tab, 可见位置→真实页索引)。归汀包恒为全部。 */
+private fun visibleTabs(showSerein: Boolean): Pair<List<GlassTab>, List<Int>> {
+    if (showSerein) return MainTabs to listOf(TAB_CHAT, TAB_SEREIN, TAB_WORLD, TAB_HOME)
+    val tabs = listOf(MainTabs[0], MainTabs[2], MainTabs[3])
+    return tabs to listOf(TAB_CHAT, TAB_WORLD, TAB_HOME)
+}
 
 /**
  * Whether the tab page reading it is the one on screen. The pages stay composed while another
@@ -91,12 +106,21 @@ fun MainScreen(
     onOpenDiaryEntry: (id: Long, secret: Boolean, day: Long?) -> Unit,
     onOpenImage: (String) -> Unit,
     onOpenLetters: () -> Unit,
-    onOpenMemory: () -> Unit,
     onOpenFavorites: () -> Unit,
+    onOpenTodos: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     // A notification about a conversation was tapped: the chat, which already shows it.
     val c = appContainer()
+    val settings by c.settings.settings.collectAsStateWithLifecycle(com.cleo.cleos.data.AppSettings())
+    // 细雨 tab 显隐只给未眠包；归汀包永远显示全部四个。
+    val isWeimian = LocalContext.current.packageName == "com.chat.cleos.xun"
+    val showSerein = !isWeimian || settings.sereinTabVisible
+    val (tabs, tabToPage) = remember(showSerein) { visibleTabs(showSerein) }
+    // 若细雨被关掉时人正停在该页，退回聊天，避免停在看不到的 tab 上。
+    LaunchedEffect(showSerein) {
+        if (!showSerein && tab == TAB_SEREIN) tab = TAB_CHAT
+    }
     val opening by c.opening.collectAsStateWithLifecycle()
     LaunchedEffect(opening) {
         if (opening is Opening.Chat) {
@@ -201,9 +225,9 @@ fun MainScreen(
                     holder.SaveableStateProvider(index) {
                         when (index) {
                             0 -> ChatTab(bottomInset, onOpenSettings, onOpenSettingsPage, onOpenConversations, onOpenFeed, onOpenImage)
-                            1 -> RecordsTab(bottomInset, onOpenDiaryEntry)
+                            1 -> MemoryRoomTab(bottomInset)
                             2 -> WorldTab(bottomInset)
-                            else -> HomeTab(bottomInset, onOpenSettings, onOpenLetters, onOpenMemory, onOpenFavorites)
+                            else -> HomeTab(bottomInset, onOpenSettings, onOpenLetters, onOpenFavorites, onOpenTodos)
                         }
                     }
                 }
@@ -250,9 +274,9 @@ fun MainScreen(
                 },
         ) {
             GlassTabBar(
-                tabs = MainTabs,
-                selectedIndex = tab,
-                onSelect = { tab = it },
+                tabs = tabs,
+                selectedIndex = tabToPage.indexOf(tab).coerceAtLeast(0),
+                onSelect = { pos -> tab = tabToPage.getOrElse(pos) { TAB_CHAT } },
                 backdrop = page,
                 modifier = Modifier
                     .navigationBarsPadding()

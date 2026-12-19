@@ -87,7 +87,8 @@ class CallService : Service() {
                 PendingIntent.FLAG_IMMUTABLE,
             )
             return container.notifier.calling(groupCall?.title ?: call?.name?.ifEmpty { null } ?: "TA",
-                groupCall?.answeredAt ?: call?.answeredAt, hangUp)
+                groupCall?.answeredAt ?: call?.answeredAt, hangUp,
+                avatar = call?.avatar, avatarEmoji = call?.avatarEmoji)
         }
     }
 }

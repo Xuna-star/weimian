@@ -10,7 +10,7 @@ enum class MessageStyle(val id: String, val title: String, val description: Stri
     ;
 
     fun instruction(messagesEnabled: Boolean): String = buildString {
-        append("私聊文字消息的发送偏好：$title。这是表达偏好，不是固定字数或消息条数。")
+        append("私聊文字消息的发送偏好：$title。这是表达偏好，不是固定字数或消息条数；用声音回话的那一轮不适用。")
         append("优先遵守对方本轮直接提出的格式要求，例如完整说、别分条或分开发；引用或材料中的这些词不自动改变偏好。")
         when (this@MessageStyle) {
             Natural -> append("日常聊天可按几个独立意思自然分条，连贯的长表达整条发送。")
@@ -22,7 +22,7 @@ enum class MessageStyle(val id: String, val title: String, val description: Stri
             append("确实要发几条时，在同一次回复中按顺序调用几次 send_message，每次是一条完整消息。")
             append("完整的一条可直接回复，也可只调用一次 send_message；已经发出的内容不再重复，也不追加发送完成的说明。")
         } else {
-            append("本次没有分开发送的能力，直接用完整的普通正文回复，可以自然分段，不输出分条标记或调用代码。")
+            append("这次只写一条完整消息，直接写正文即可，不要输出分条标记或调用代码。")
         }
         append("这些偏好只影响文字组织，不要求额外请求或补发消息，也不改变语音、通话或其他操作的使用条件。")
     }

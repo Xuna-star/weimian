@@ -12,8 +12,8 @@ class WorldStudyMemoryTest {
     private fun snapshot(articles: List<WorldArticleEntity> = listOf(a), wishes: List<WorldWishEntity> = listOf(wish), query: String = "") =
         WorldStudyMemory.snapshot(10, articles, wishes, query)
     private fun JsonObject.books() = getValue("books").jsonArray
-    private fun reading(article: WorldArticleEntity = a, shelf: List<WorldArticleEntity> = listOf(a), notes: List<WorldNoteEntity> = listOf(note), memories: List<MemoryEntity> = emptyList()) =
-        WorldStudyMemory.reading(10, article, shelf, listOf(wish), notes, memories)
+    private fun reading(article: WorldArticleEntity = a, shelf: List<WorldArticleEntity> = listOf(a), notes: List<WorldNoteEntity> = listOf(note)) =
+        WorldStudyMemory.reading(10, article, shelf, listOf(wish), notes)
 
     @Test fun unreadPartialAndFinishedImportedTextHaveDistinctStatesEvenWithoutNotes() {
         for ((offset, state) in listOf(0 to "on_shelf_unread", 5 to "reading", a.content.length to "finished_imported_text")) {
@@ -74,13 +74,6 @@ class WorldStudyMemoryTest {
         val first = a.copy(title = "Wind - Part 1 of 2", source = "EPUB 提取文字 · Wind-Part-1.epub · Author")
         val second = a.copy(id = 2, title = "Wind - Part 2 of 2", source = "EPUB 提取文字 · Wind-Part-2.epub · Author", readOffset = 0)
         assertTrue(reading(second, listOf(first, second)).toString().contains(note.content))
-    }
-    @Test fun readingPreferencesOnlyUseOwnRelevantSummariesNotDetails() {
-        val m = MemoryEntity(1, 10, "interest", "读书口味", "喜欢文学与小说", "[\"DETAIL_CANARY\"]", false, "ai", 1, 2)
-        val raw = reading(memories = listOf(m, m.copy(id = 2, companionId = 20, summary = "OTHER_OWNER"),
-            m.copy(id = 3, name = "电话号码", summary = "UNRELATED_PHONE"))).toString()
-        assertTrue(raw.contains(m.summary)); assertFalse(raw.contains("DETAIL_CANARY")); assertFalse(raw.contains("OTHER_OWNER")); assertFalse(raw.contains("UNRELATED_PHONE"))
-        assertTrue(reading()["reading_preferences"]!!.jsonArray.isEmpty())
     }
     @Test fun deletingBookOrPriorNoteRemovesItsContinuityOnNextProjection() {
         assertTrue(reading(shelf = emptyList())["previous_notes"]!!.jsonArray.isEmpty())

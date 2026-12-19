@@ -18,7 +18,7 @@ internal fun GroupPhotoCard(photo: MessageImage, maxWidth: Dp, onOpen: (String) 
     GlassSurface(Modifier.widthIn(max = maxWidth).padding(top = 8.dp), style = palette.card,
         shape = GlassShape.Rounded(22.dp), contentPadding = PaddingValues(10.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            PictureGroup(listOf(photo), onOpen, onLongClick)
+            PictureGroup(listOf(photo), onLongClick)
             Text(if (photo.source == GroupUploadRules.SOURCE) "用户上传" else "来自 " + photo.source.orEmpty(),
                 color = palette.contentSecondary, fontSize = 12.sp)
             photo.credit?.let { PhotoAttribution(it, Modifier.widthIn(max = minOf(maxWidth - 20.dp, 240.dp))) }

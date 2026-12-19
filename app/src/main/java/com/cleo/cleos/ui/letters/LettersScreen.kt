@@ -26,7 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material3.AlertDialog
+import com.cleo.cleos.ui.common.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -160,8 +160,7 @@ fun LettersScreen(onBack: () -> Unit, onOpen: (Long) -> Unit) {
     confirm?.let { letter ->
         AlertDialog(
             onDismissRequest = { confirm = null },
-            title = { Text("删除这封信？") },
-            text = { Text("删了找不回来。") },
+            title = { Text("删除这条？") },
             confirmButton = {
                 TextButton(onClick = {
                     confirm = null

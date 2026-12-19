@@ -4,6 +4,7 @@ import androidx.room.AutoMigration
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.migration.AutoMigrationSpec
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
@@ -49,12 +50,14 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WorldShelfEntity::class,
         WorldPictureEntity::class,
         WorldPictureLookEntity::class,
+        WorldAlbumEntity::class,
         WorldAlbumPhotoEntity::class,
         WorldAlbumLookEntity::class,
         WorldAlbumScheduleEntity::class,
         WorldPictureScheduleEntity::class,
         WorldWishEntity::class,
         MessageTranslationEntity::class,
+        ThoughtTranslationEntity::class,
         WorldWritingEntity::class,
         WorldSerialEntity::class,
         WorldSerialChapterEntity::class,
@@ -63,8 +66,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WorldJourneyItemEntity::class,
         ChatVersionEntity::class,
         ChatVersionMessageEntity::class,
+        CallRecordingEntity::class,
+        InteractionEntity::class,
     ],
-    version = 73,
+    version = 80,
     exportSchema = true,
     autoMigrations = [
         // 1 -> 2: tool calls on messages (four nullable columns, nothing rewritten).
@@ -166,9 +171,98 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AutoMigration(from = 71, to = 72),
         AutoMigration(from = 72, to = 73),
     ],
+    // 73 -> 74 is hand-written: Room's auto migration wants the destination schema on disk
+    // before it can diff, so a one-column addition is written out below instead.
 )
 abstract class AppDatabase : RoomDatabase() {
+    companion object {
+        /**
+         * 73 -> 74: the person's own chain of thought on a message. Nullable, so every row that
+         * existed before simply has none and nothing is rewritten. The version snapshots embed
+         * the same message entity, so they gain the column too — miss it and Room refuses the
+         * migration at open time.
+         */
+        val MIGRATION_73_74 = object : Migration(73, 74) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN userThought TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE chat_version_messages ADD COLUMN userThought TEXT DEFAULT NULL")
+            }
+        }
+
+        /**
+         * 74 -> 75: which Serein window a conversation is, so `/resume` can start a new one and
+         * later requests can say which window they belong to. Nullable: existing conversations
+         * keep no window id and their requests carry no such header, exactly as before.
+         */
+        val MIGRATION_74_75 = object : Migration(74, 75) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE conversations ADD COLUMN sereinWindowId TEXT DEFAULT NULL")
+            }
+        }
+
+        /**
+         * 75 -> 76: a translation of a message's thinking, kept apart from the reply's own
+         * translation. One row per message; the stamp says which text it was made from.
+         */
+        val MIGRATION_75_76 = object : Migration(75, 76) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS thought_translations (messageId INTEGER NOT NULL PRIMARY KEY, language TEXT NOT NULL, sourceStamp TEXT NOT NULL, text TEXT NOT NULL, createdAt INTEGER NOT NULL)")
+            }
+        }
+
+        /**
+         * 76 -> 77: named shelves inside a TA's 共享相册. One new table, and one column on the
+         * photos that says which shelf a picture is on; every photo that existed before is on
+         * shelf 0, the default one, so nothing moves and nothing is lost.
+         */
+        val MIGRATION_76_77 = object : Migration(76, 77) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `world_album_albums` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `companionId` INTEGER NOT NULL, `name` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, FOREIGN KEY(`companionId`) REFERENCES `companions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_world_album_albums_companionId` ON `world_album_albums` (`companionId`)")
+                db.execSQL("ALTER TABLE `world_album_photos` ADD COLUMN `albumId` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_world_album_photos_albumId` ON `world_album_photos` (`albumId`)")
+            }
+        }
+
+        /**
+         * 77 -> 78: the sound of calls, a table of its own. Nothing else is touched: a call made
+         * before this version has no recording, and one made after simply adds a row.
+         */
+        val MIGRATION_77_78 = object : Migration(77, 78) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `call_recordings` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `companionId` INTEGER NOT NULL, `conversationId` INTEGER NOT NULL, `callId` INTEGER NOT NULL, `name` TEXT NOT NULL, `startedAt` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `file` TEXT NOT NULL, `removedAt` INTEGER DEFAULT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_call_recordings_startedAt` ON `call_recordings` (`startedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_call_recordings_companionId` ON `call_recordings` (`companionId`)")
+            }
+        }
+
+        /**
+         * 78 -> 79: how a 设定 reaches the TA — by keyword (as before) or every turn. Existing
+         * entries keep keyword behaviour: the new column defaults to it, so nothing an entry
+         * used to do changes on upgrade.
+         */
+        val MIGRATION_78_79 = object : Migration(78, 79) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `lore` ADD COLUMN `mode` TEXT NOT NULL DEFAULT 'keyword'")
+            }
+        }
+
+        /**
+         * 79 -> 80: light interactions with the TA's messages (read, voice transcript opened,
+         * voice played, draft cleared). One new table, deduplicated by dedupeKey; chat text is
+         * untouched and old rows need no rewrite.
+         */
+        val MIGRATION_79_80 = object : Migration(79, 80) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `interactions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `conversationId` INTEGER NOT NULL, `actor` TEXT NOT NULL, `kind` TEXT NOT NULL, `messageId` INTEGER, `playId` TEXT, `value` TEXT, `dedupeKey` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, FOREIGN KEY(`conversationId`) REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_interactions_dedupeKey` ON `interactions` (`dedupeKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_interactions_conversationId` ON `interactions` (`conversationId`)")
+            }
+        }
+    }
+
     abstract fun translations(): MessageTranslationDao
+    abstract fun thoughtTranslations(): ThoughtTranslationDao
     /** Old failed attempts were charged without retaining enough detail to split them from valid ones.
      * Give affected shelves a fresh budget once on upgrade; books, positions and notes are untouched. */
     class WorldRetryBudget : AutoMigrationSpec {
@@ -204,6 +298,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun wakeActivities(): WakeActivityDao
     abstract fun stickers(): StickerDao
     abstract fun favorites(): FavoriteDao
+    abstract fun callRecordings(): CallRecordingDao
+    abstract fun interactions(): InteractionDao
     abstract fun lore(): LoreDao
 
     /**

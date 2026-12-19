@@ -90,7 +90,8 @@ class WorldAlbumGallery(context: Context, private val db: AppDatabase, private v
         if (db.companions().get(ta.id)?.createdAt != ta.createdAt) return emptyList()
         val link = pauseChangedAccess(ta) ?: return emptyList()
         if (!link.active || link.access != media.access() || media.access() == GalleryAccess.None) return emptyList()
-        val saved = db.worldAlbum().photos(ta.id)
+        // Gallery imports land on the default shelf, so only that shelf's fullness matters here.
+        val saved = db.worldAlbum().photos(ta.id, WorldAlbumData.DEFAULT_ALBUM)
         if (saved.size >= WorldAlbumData.MAX_PHOTOS) return emptyList()
         val already = state.value.imports.filter { it.owner == ta.id && it.ownerCreatedAt == ta.createdAt &&
             (it.committed || saved.any { p -> p.file == it.file }) }.map { it.sourceKey }.toSet()

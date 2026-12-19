@@ -47,7 +47,7 @@ internal fun WorldWritingPanel(ta: CompanionEntity?, options: Boolean, onOptions
         if (working && !writing) Text("TA 正在另一个空间，结束后再写。", color = p.contentSecondary, fontSize = 12.sp)
         if (options) WorldPanel {
             Text("留一点自由写作的时间", color = p.content, fontSize = 17.sp)
-            Text("TA 可以自己选题，写随想、草稿或虚构小故事，也可以不写。写作只发送角色设定和这位 TA 最近两篇随笔的少量文字；不读取私聊、用户记忆或私人相册，不发聊天和通知。开启「回想世界」后，这位 TA 可在私聊或电话中按需回看自己的作品片段；群聊不提供自由随笔。", color = p.contentSecondary, fontSize = 12.sp, lineHeight = 20.sp)
+            Text("TA 可以自己选题，写随想、草稿或虚构小故事，也可以不写。写作只发送角色设定和这位 TA 最近两篇随笔的少量文字；不读取私聊或私人相册，不发聊天和通知。开启「回想世界」后，这位 TA 可在私聊或电话中按需回看自己的作品片段；群聊不提供自由随笔。", color = p.contentSecondary, fontSize = 12.sp, lineHeight = 20.sp)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("让 TA 自己写", color = p.content, modifier = Modifier.weight(1f))
                 Switch(checked = ticket != null, enabled = !changing,

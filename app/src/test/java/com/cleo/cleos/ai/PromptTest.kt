@@ -1,6 +1,8 @@
 package com.cleo.cleos.ai
 
 import com.cleo.cleos.data.AppSettings
+import com.cleo.cleos.data.MeProfile
+import com.cleo.cleos.data.MeStage
 import com.cleo.cleos.data.MessageQuotes
 import com.cleo.cleos.data.db.CompanionEntity
 import com.cleo.cleos.data.db.MessageEntity
@@ -52,15 +54,17 @@ class PromptTest {
         val todosOnly = Prompt.system(AppSettings(), ta(), setOf(ToolGroup.Todos))
         assertTrue(todosOnly.contains("没有调用工具，就不要说已经做好了"))
         assertFalse(todosOnly.contains("日记"))
-        assertTrue(Prompt.system(AppSettings(), ta(), setOf(ToolGroup.Diary)).contains("只在对方提起或问到日记里写过的事时"))
+        // 内置的日记工具已经删了（读写归外接的日记库），开着这两个组也不该多出一句日记规则。
+        assertFalse(Prompt.system(AppSettings(), ta(), setOf(ToolGroup.Diary, ToolGroup.AiDiary))
+            .contains("只在对方提起或问到日记里写过的事时"))
     }
 
     @Test
-    fun itsOwnDiaryAndTheSecretsComeWithTheirRules() {
+    fun onlyTheSecretsComeWithTheirRules() {
         val s = Prompt.system(AppSettings(), ta(), setOf(ToolGroup.AiDiary, ToolGroup.Secrets))
-        assertTrue(s.contains("不是替对方写"))
         assertTrue(s.contains("被拒绝了就别追着要"))
-        assertFalse("reading the person's diary is a separate permission", s.contains("只在对方提起或问到日记里写过的事时"))
+        // AiDiary 现在只剩「写信时要不要带 TA 的日记」，不再是一句写给聊天用的规则。
+        assertFalse(s.contains("不是替对方写"))
     }
 
     @Test
@@ -70,8 +74,29 @@ class PromptTest {
         val second = Prompt.system(settings, ta("星", "说话很短。"))
         assertTrue(first.contains("你叫沐。") && first.contains("你喜欢下雨天。"))
         assertTrue(second.contains("你叫星。") && second.contains("说话很短。"))
-        assertFalse(second.contains("沐") || second.contains("下雨天"))
+        assertFalse(second.contains("下雨天"))
+        assertFalse("a TA is not told the other TA's name", second.contains("沐"))
         assertTrue("the person is the same for every TA", second.contains("和你说话的人叫Cleo。"))
+    }
+
+    @Test
+    fun theProfileRidesRightBehindTheNameAndAnEmptyOneCostsNothing() {
+        val empty = Prompt.system(AppSettings(userName = "Cleo"), ta(name = "沐"))
+        assertFalse("nobody filled it in, so nothing is said", empty.contains("关于和你说话的人"))
+
+        val told = Prompt.system(
+            AppSettings(userName = "Cleo", me = MeProfile(birthMonth = 3, birthDay = 14, city = "杭州", stage = MeStage.WORK)),
+            ta(name = "沐"),
+        ).split("\n\n")
+        val at = told.indexOfFirst { it.startsWith("和你说话的人叫") }
+        assertTrue(at >= 0)
+        assertEquals(
+            "关于和你说话的人：对方的生日是 3 月 14 日；对方住在杭州；对方已经在上班。" +
+                "这些是对方自己说的，自然用上，不要逐条提起。",
+            told[at + 1],
+        )
+        // It is about the person, not the TA: a new TA is told the same thing.
+        assertTrue(Prompt.system(AppSettings(me = MeProfile(city = "杭州")), ta("星")).contains("对方住在杭州"))
     }
 
     @Test

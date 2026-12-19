@@ -35,7 +35,13 @@ internal fun BubbleComponentsEditor(value: BubbleDecoration, selected: String?, 
         if (uri == null) cancelNewImage() else pending = uri to pickerTarget
     }
     pending?.let { (uri, target) -> BubbleImageCrop(uri, { pending = null; cancelNewImage() }, { bitmap -> pending = null; newImageId = null; onImport(bitmap, target) }) }
-    fun save(next: BubbleDecoration) { onChange(next); onSave(next) }
+    // Slider drag writes here synchronously; onValueChangeFinished must save THIS, not the
+    // `value` parameter (which only updates on the next recomposition, causing a jump-back).
+    val latest = remember { mutableStateOf(value) }
+    var dragging by remember { mutableStateOf(false) }
+    // Follow external changes (preset/theme switch) but never overwrite an in-flight drag.
+    LaunchedEffect(value) { if (!dragging) latest.value = value }
+    fun save(next: BubbleDecoration) { latest.value = next; onChange(next); onSave(next) }
     fun add(image: Boolean) {
         if (value.components.size >= 8 || busy) return
         val item = BubbleComponent(UUID.randomUUID().toString(), emoji = if (image) "" else "✨",
@@ -61,19 +67,19 @@ internal fun BubbleComponentsEditor(value: BubbleDecoration, selected: String?, 
         }
     }
     val item = when(selected) {
-        "face" -> BubbleComponent("face", value.faceEmoji, value.faceImage, value.faceShape, value.faceEnabled,
-            value.faceSize, value.faceCorner, value.faceOffsetX, value.faceDistance)
-        "star" -> BubbleComponent("star", value.starEmoji, value.starImage, value.starShape, value.starsEnabled,
-            value.starSize, value.starCorner, value.starOffsetX, value.starDistance)
-        else -> value.components.find { it.id == selected }
+        "face" -> BubbleComponent("face", latest.value.faceEmoji, latest.value.faceImage, latest.value.faceShape, latest.value.faceEnabled,
+            latest.value.faceSize, latest.value.faceCorner, latest.value.faceOffsetX, latest.value.faceDistance)
+        "star" -> BubbleComponent("star", latest.value.starEmoji, latest.value.starImage, latest.value.starShape, latest.value.starsEnabled,
+            latest.value.starSize, latest.value.starCorner, latest.value.starOffsetX, latest.value.starDistance)
+        else -> latest.value.components.find { it.id == selected }
     }
     if (item != null) key(item.id) {
         fun updated(next: BubbleComponent): BubbleDecoration = when(item.id) {
-            "face" -> value.copy(faceEmoji = next.emoji, faceImage = next.image, faceShape = next.shape,
+            "face" -> latest.value.copy(faceEmoji = next.emoji, faceImage = next.image, faceShape = next.shape,
                 faceEnabled = next.enabled, faceSize = next.size, faceCorner = next.corner, faceOffsetX = next.offsetX, faceDistance = next.distance)
-            "star" -> value.copy(starEmoji = next.emoji, starImage = next.image, starShape = next.shape,
+            "star" -> latest.value.copy(starEmoji = next.emoji, starImage = next.image, starShape = next.shape,
                 starsEnabled = next.enabled, starSize = next.size, starCorner = next.corner, starOffsetX = next.offsetX, starDistance = next.distance)
-            else -> value.copy(components = value.components.map { if (it.id == item.id) next else it })
+            else -> latest.value.copy(components = latest.value.components.map { if (it.id == item.id) next else it })
         }
         fun commit(next: BubbleComponent) = save(updated(next))
         var emojiDraft by remember(item.emoji) { mutableStateOf(item.emoji) }
@@ -100,17 +106,17 @@ internal fun BubbleComponentsEditor(value: BubbleDecoration, selected: String?, 
         val minSize = if (item.id == "face") 16f else if (item.id == "star") 4f else 8f
         val maxSize = if (item.id == "star" && item.image == null && item.emoji.isEmpty()) 12f else if (item.id == "face" || item.id == "star") 32f else 40f
         Text("大小：${item.size}", color = LocalGlassPalette.current.contentSecondary, fontSize = 12.sp)
-        Slider(item.size.toFloat().coerceIn(minSize, maxSize), { onChange(updated(item.copy(size = it.roundToInt()))) }, valueRange = minSize..maxSize,
-            onValueChangeFinished = { onSave(value) })
+        Slider(item.size.toFloat().coerceIn(minSize, maxSize), { dragging = true; val next = updated(item.copy(size = it.roundToInt())); latest.value = next; onChange(next) }, valueRange = minSize..maxSize,
+            onValueChangeFinished = { dragging = false; onSave(latest.value) })
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("auto" to "跟随主题", "tl" to "左上", "tr" to "右上", "bl" to "左下", "br" to "右下").forEach { (id, name) -> Chip(name, item.corner == id) { commit(item.copy(corner = id, offsetX = 0)) } }
         }
         Chip(if (fine) "收起精细调整" else "精细调整", fine) { fine = !fine }
         if (fine) {
             Text("左右偏移：${item.offsetX}", color = LocalGlassPalette.current.contentSecondary, fontSize = 12.sp)
-            Slider(item.offsetX.toFloat(), { onChange(updated(item.copy(offsetX = it.roundToInt()))) }, valueRange = -64f..64f, onValueChangeFinished = { onSave(value) })
+            Slider(item.offsetX.toFloat(), { dragging = true; val next = updated(item.copy(offsetX = it.roundToInt())); latest.value = next; onChange(next) }, valueRange = -64f..64f, onValueChangeFinished = { dragging = false; onSave(latest.value) })
             Text("上下偏移：${item.distance}", color = LocalGlassPalette.current.contentSecondary, fontSize = 12.sp)
-            Slider(item.distance.toFloat(), { onChange(updated(item.copy(distance = it.roundToInt()))) }, valueRange = -8f..16f, onValueChangeFinished = { onSave(value) })
+            Slider(item.distance.toFloat(), { dragging = true; val next = updated(item.copy(distance = it.roundToInt())); latest.value = next; onChange(next) }, valueRange = -8f..16f, onValueChangeFinished = { dragging = false; onSave(latest.value) })
             if (item.image != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("original" to "原图", "circle" to "圆形", "rounded" to "圆角").forEach { (id, name) -> Chip(name, item.shape == id) { commit(item.copy(shape = id)) } }
             }

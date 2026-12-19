@@ -2,6 +2,7 @@ package com.cleo.cleos.ai
 
 import com.cleo.cleos.data.AppSettings
 import com.cleo.cleos.data.MessageStyle
+import com.cleo.cleos.data.SplitMode
 import com.cleo.cleos.data.db.CompanionEntity
 import com.cleo.cleos.data.db.MessageEntity
 import org.junit.Assert.*
@@ -20,26 +21,44 @@ class MessageStylePromptTest {
             for (other in MessageStyle.entries.filter { it != style }) assertFalse(system.contains("私聊文字消息的发送偏好：${other.title}"))
         }
     }
-    @Test fun preferenceIsRetainedWhenToolsAreUnavailableWithoutInventingSendAbility() {
+    @Test fun messagesToolOffMeansNoSendingPreferenceOrSendMessageTextAtAll() {
         val out = Prompt.messages(AppSettings(), ta.copy(messageStyle = "separate"), listOf(row(1,"user","聊聊吧")), now)
-        assertTrue(out.first().content.contains("发送偏好：偏好分条"))
-        assertFalse(out.first().content.contains("send_message"))
-        assertTrue(out.first().content.contains("本次没有分开发送的能力"))
+        val system = out.first().content
+        assertFalse(system.contains("发送偏好"))
+        assertFalse(system.contains("send_message"))
+        assertFalse(system.contains("没有分开发送"))
         assertEquals(2, out.size)
     }
-    @Test fun callAndVoiceReplyPromptsDoNotInheritTextOrganizationPreference() {
+    @Test fun aSpokenReplyKeepsThePrefixAndIsToldToSkipThePreference() {
         val history = listOf(row(1,"user","Hello"))
         val call = Prompt.messages(AppSettings(), ta.copy(messageStyle = "complete"), history, now, call = 9)
+        // 通话不提供 Messages 工具，系统提示里也就不该出现消息发送偏好。
         assertFalse(call.first().content.contains("私聊文字消息的发送偏好"))
         assertTrue(call.last().content.contains(Prompt.CALL_RULE))
-        val voiceReply = Prompt.messages(AppSettings(), ta.copy(messageStyle = "separate"), history, now, textReply = false)
-        assertFalse(voiceReply.first().content.contains("私聊文字消息的发送偏好"))
+        val voiceReply = Prompt.messages(AppSettings(), ta.copy(messageStyle = "separate"), history, now, setOf(ToolGroup.Messages), textReply = false)
+        // 两处说法一致：系统里那句自己写了「用声音回话的那一轮不适用」，最后一轮只标状态，
+        // 不再出现「永远在」和「不用管」打架。
+        assertTrue(voiceReply.first().content.contains("私聊文字消息的发送偏好"))
+        assertTrue(voiceReply.first().content.contains("用声音回话的那一轮不适用"))
+        assertTrue(voiceReply.last().content.contains("这次用声音回"))
+        assertFalse(voiceReply.last().content.contains("不用管"))
+    }
+    @Test fun punctuationModeReplacesThePreferenceWithOneShortRule() {
+        val on = Prompt.system(AppSettings(splitMode = SplitMode.Punctuation), ta.copy(messageStyle = "separate"), setOf(ToolGroup.Messages))
+        assertTrue(on.contains("系统会按句末标点自动分成几条消息显示"))
+        assertFalse(on.contains("发送偏好"))
+        assertFalse(on.contains("send_message"))
+        assertFalse(on.contains("没有分开发送"))
+        val off = Prompt.system(AppSettings(splitMode = SplitMode.Punctuation), ta.copy(messageStyle = "separate"), emptySet())
+        assertFalse(off.contains("自动分成几条消息"))
+        assertFalse(off.contains("发送偏好"))
+        assertFalse(off.contains("send_message"))
     }
     @Test fun seriousLongMessageAndQuotedInstructionsRemainExactlyOneHistoricalMessage() {
         val long = "认真说一件事。\n\n" + "连续的解释和引用不该因为换行就被拆开。\n\n".repeat(120)
         val request = "请完整说，别分条。书里的原句是：『分开发』。"
         for (style in MessageStyle.entries) {
-            val out = Prompt.messages(AppSettings(), ta.copy(messageStyle=style.id), listOf(row(1,"user",request),row(2,"assistant",long),row(3,"user","我明白了")), now)
+            val out = Prompt.messages(AppSettings(), ta.copy(messageStyle=style.id), listOf(row(1,"user",request),row(2,"assistant",long),row(3,"user","我明白了")), now, setOf(ToolGroup.Messages))
             assertEquals(1, out.count { it.role == "assistant" })
             assertEquals(long, out.single { it.role == "assistant" }.content)
             assertEquals(1, out.count { it.role == "user" && it.content.contains(request) })

@@ -122,6 +122,40 @@ class LaterTest {
         assertFalse(ToolGroup.Later in decodeTools(encodeTools(AppSettings().tools)))
     }
 
+    @Test
+    fun scheduleCanBeSetByMinutesHoursOrDays() = runBlocking {
+        var got: Int? = null
+        val book = object : LaterBook {
+            override suspend fun note(companionId: Long, conversationId: Long, what: String, why: String, minutes: Int): String {
+                got = minutes
+                return "记下了。"
+            }
+        }
+        val box = ToolBox(unused(), unused(), unused(), later = { book })
+        val on = AppSettings().let { it.copy(tools = it.tools + ToolGroup.Later) }
+        fun call(args: String) = ToolCall("c", ToolSpecs.noteForLater.name, args)
+
+        box.run(call("""{"what":"问问面试","value":2,"unit":"hour"}"""), on)
+        assertEquals(120, got)
+        box.run(call("""{"what":"明天问问","value":1,"unit":"day"}"""), on)
+        assertEquals(1440, got)
+        box.run(call("""{"what":"半小时后","value":30,"unit":"minute"}"""), on)
+        assertEquals(30, got)
+        box.run(call("""{"what":"直接填小时","hours":3}"""), on)
+        assertEquals(180, got)
+        box.run(call("""{"what":"直接填天","days":2}"""), on)
+        assertEquals(2880, got)
+        // Still accepts the original minutes form.
+        box.run(call("""{"what":"原来那样","minutes":40}"""), on)
+        assertEquals(40, got)
+
+        val badUnit = box.run(call("""{"what":"x","value":1,"unit":"week"}"""), on)
+        assertTrue(badUnit.result.contains("unit"))
+        val tooLong = box.run(call("""{"what":"x","value":8,"unit":"day"}"""), on)
+        assertTrue(tooLong.result.contains("7 天"))
+        assertEquals(40, got)
+    }
+
     /** A DAO or source noting never touches. */
     private inline fun <reified T> unused(): T =
         Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { _, _, _ -> error("not used") } as T

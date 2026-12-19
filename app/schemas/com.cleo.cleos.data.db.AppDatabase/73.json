@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 73,
-    "identityHash": "3531aa45d1bd40cd81ad5ee1b0055846",
+    "identityHash": "12e889c212b16267d398d1ac344f5cc2",
     "entities": [
       {
         "tableName": "companions",
@@ -363,7 +363,7 @@
       },
       {
         "tableName": "messages",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `conversationId` INTEGER NOT NULL, `role` TEXT NOT NULL, `content` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `error` TEXT, `toolCalls` TEXT, `reasoning` TEXT, `toolCallId` TEXT, `note` TEXT, `images` TEXT, `audio` TEXT, `thought` TEXT, `quote` TEXT, `proactive` INTEGER NOT NULL DEFAULT 0, `reactions` TEXT, `call` INTEGER, `diaryRequestId` INTEGER, `feedShare` TEXT, `usage` TEXT DEFAULT NULL, `letterId` INTEGER DEFAULT NULL, `letterRequested` INTEGER NOT NULL DEFAULT 0, FOREIGN KEY(`conversationId`) REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `conversationId` INTEGER NOT NULL, `role` TEXT NOT NULL, `content` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `error` TEXT, `toolCalls` TEXT, `reasoning` TEXT, `toolCallId` TEXT, `note` TEXT, `images` TEXT, `audio` TEXT, `thought` TEXT, `quote` TEXT, `userThought` TEXT DEFAULT NULL, `proactive` INTEGER NOT NULL DEFAULT 0, `reactions` TEXT, `call` INTEGER, `diaryRequestId` INTEGER, `feedShare` TEXT, `usage` TEXT DEFAULT NULL, `letterId` INTEGER DEFAULT NULL, `letterRequested` INTEGER NOT NULL DEFAULT 0, FOREIGN KEY(`conversationId`) REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -439,6 +439,12 @@
             "fieldPath": "quote",
             "columnName": "quote",
             "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "userThought",
+            "columnName": "userThought",
+            "affinity": "TEXT",
+            "defaultValue": "NULL"
           },
           {
             "fieldPath": "proactive",
@@ -4643,7 +4649,7 @@
       },
       {
         "tableName": "chat_version_messages",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`versionRoot` INTEGER NOT NULL, `id` INTEGER NOT NULL, `conversationId` INTEGER NOT NULL, `role` TEXT NOT NULL, `content` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `error` TEXT, `toolCalls` TEXT, `reasoning` TEXT, `toolCallId` TEXT, `note` TEXT, `images` TEXT, `audio` TEXT, `thought` TEXT, `quote` TEXT, `proactive` INTEGER NOT NULL DEFAULT 0, `reactions` TEXT, `call` INTEGER, `diaryRequestId` INTEGER, `feedShare` TEXT, `usage` TEXT DEFAULT NULL, `letterId` INTEGER DEFAULT NULL, `letterRequested` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`), FOREIGN KEY(`versionRoot`) REFERENCES `chat_versions`(`rootId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`versionRoot` INTEGER NOT NULL, `id` INTEGER NOT NULL, `conversationId` INTEGER NOT NULL, `role` TEXT NOT NULL, `content` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `error` TEXT, `toolCalls` TEXT, `reasoning` TEXT, `toolCallId` TEXT, `note` TEXT, `images` TEXT, `audio` TEXT, `thought` TEXT, `quote` TEXT, `userThought` TEXT DEFAULT NULL, `proactive` INTEGER NOT NULL DEFAULT 0, `reactions` TEXT, `call` INTEGER, `diaryRequestId` INTEGER, `feedShare` TEXT, `usage` TEXT DEFAULT NULL, `letterId` INTEGER DEFAULT NULL, `letterRequested` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`), FOREIGN KEY(`versionRoot`) REFERENCES `chat_versions`(`rootId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "versionRoot",
@@ -4725,6 +4731,12 @@
             "fieldPath": "message.quote",
             "columnName": "quote",
             "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "message.userThought",
+            "columnName": "userThought",
+            "affinity": "TEXT",
+            "defaultValue": "NULL"
           },
           {
             "fieldPath": "message.proactive",
@@ -4816,7 +4828,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3531aa45d1bd40cd81ad5ee1b0055846')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '12e889c212b16267d398d1ac344f5cc2')"
     ]
   }
 }

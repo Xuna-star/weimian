@@ -13,7 +13,7 @@
 
 ## 诊断与证据边界
 
-- 用户提供接口 `https://zzwsapi.top/v1`、模型 `Claude-opus-4-6`、应用版本 0.41.69。
+- 用户提供接口 `<自建兼容接口>/v1`、模型 `Claude-opus-4-6`、应用版本 0.41.69。
 - 截图二明确是工具参数字段被拒绝，不能据此认定 Claude 不支持工具。dependentRequired 是合法的 JSON Schema 关键字；不同工具接口支持的 schema 子集可能不同。
 - Cleos 请求使用 OpenAI-compatible tools[].function.parameters；截图中的 function_declarations 是另一种接口形态，提示转发层可能做了转换，但尚无该接口原始请求和响应，不能确定其内部路由，也不能确认具体第 49 个工具名称。
 - 旧版代码曾将一部分 HTTP 400 直接作为功能拒绝降级；当前版本已收窄判断，并取消工具拒绝的应用运行期间缓存。截图一与截图二是否来自同一次模型配置尚待确认；本说明不宣称已经复现用户的完整故障链路。

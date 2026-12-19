@@ -69,7 +69,14 @@ class ChatRowsTest {
             assertEquals(2, groups(rows).size)
             assertTrue(rows.filterIsInstance<ChatRow.Message>().any { it.message == boundary })
         }
-        assertEquals(2, groups(buildRows(first + thought(5), recapUntil = 3L to 3L)).size)
+        // 折进提要的三条不再画，只在最老的一端留一句「记成了前情提要」。
+        val folded = buildRows(first + thought(5), recapUntil = 3L to 3L)
+        assertEquals(1, groups(folded).size)
+        assertEquals(3, folded.filterIsInstance<ChatRow.RecapMark>().single().count)
+        assertTrue(folded.none { it is ChatRow.Message && it.message.id <= 3 })
+        // 那一批压根没查回来时，条数由外面告诉它，标记照样在。
+        val never = buildRows(first + thought(5), recapUntil = 3L to 3L, foldedCount = 42)
+        assertEquals(42, never.filterIsInstance<ChatRow.RecapMark>().single().count)
         assertEquals(2, groups(buildRows(first + thought(5).copy(createdAt = 700_000))).size)
     }
 
@@ -141,5 +148,15 @@ class ChatRowsTest {
         assertEquals(listOf(2L), groups(rows).flatMap { it.events }.map { it.messageId })
         assertTrue(rows.filterIsInstance<ChatRow.Message>().any { it.message.content == "主动说的话" })
         assertEquals("思考4", MessageThoughts.decode(private.thought)?.text)
+    }
+
+    @Test fun repeatedIdenticalThoughtTextFromTwoStoredRowsIsShownOnce() {
+        val same = MessageThoughts.encode(MessageThought("同一段思考", 1000))
+        val rows = buildRows(listOf(user(1),
+            thought(2).copy(content = "正文", thought = same),
+            thought(3).copy(content = "正文", thought = same)))
+        val events = groups(rows).single().events
+        assertEquals(1, events.size)
+        assertTrue(events.single() is ChatActivity.Thought)
     }
 }

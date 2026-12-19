@@ -27,19 +27,16 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.MailOutline
 import androidx.compose.material.icons.rounded.MarkEmailUnread
-import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -55,6 +52,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -66,9 +64,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cleo.cleos.AppContainer
 import com.cleo.cleos.data.db.CompanionEntity
 import com.cleo.cleos.data.db.LetterEntity
+import com.cleo.cleos.data.db.TodoEntity
 import com.cleo.cleos.ui.letters.Mailbox
 import com.cleo.cleos.ui.letters.rememberNow
 import com.cleo.cleos.glass.GlassIconButton
+import com.cleo.cleos.ui.common.GlassDialog
+import com.cleo.cleos.ui.common.GlassMenu
+import com.cleo.cleos.ui.common.GlassMenuRow
 import com.cleo.cleos.glass.GlassShape
 import com.cleo.cleos.glass.GlassSurface
 import com.cleo.cleos.glass.LocalGlassPalette
@@ -100,7 +102,7 @@ private fun avatarRequest(who: Who,ta: CompanionEntity,default: String?) = Avata
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeTab(bottomInset: Dp, onOpenSettings: () -> Unit, onOpenLetters: () -> Unit, onOpenMemory: () -> Unit, onOpenFavorites: () -> Unit) {
+fun HomeTab(bottomInset: Dp, onOpenSettings: () -> Unit, onOpenLetters: () -> Unit, onOpenFavorites: () -> Unit, onOpenTodos: () -> Unit = {}) {
     val c = appContainer()
     val palette = LocalGlassPalette.current
     val scope = rememberCoroutineScope()
@@ -111,13 +113,25 @@ fun HomeTab(bottomInset: Dp, onOpenSettings: () -> Unit, onOpenLetters: () -> Un
     val firstSaid by remember(taId) { taId?.let { c.db.messages().observeFirstSaid(it) } ?: flowOf(null) }
         .collectAsStateWithLifecycle(null)
     val said by remember(taId) { taId?.let { c.db.messages().observeSaidCount(it) } ?: flowOf(0) }.collectAsStateWithLifecycle(0)
-    val written by remember(taId) { taId?.let { c.db.diary().observeWrittenBy(it) } ?: flowOf(0) }.collectAsStateWithLifecycle(0)
+    val panel = c.sereinPanel
+    val library by remember(panel) { panel.server }.collectAsStateWithLifecycle(null)
+    val written by androidx.compose.runtime.key(library) {
+        remember(panel, library) {
+            kotlinx.coroutines.flow.flow<Int?> {
+                emit(null)
+                if (library?.let { it.enabled && it.url.isNotBlank() } == true) {
+                    val count = try { panel.diaries().size }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { null }
+                    emit(count)
+                }
+            }
+        }.collectAsStateWithLifecycle(null, minActiveState = androidx.lifecycle.Lifecycle.State.RESUMED)
+    }
     val done by remember { c.db.todos().observeDoneCount() }.collectAsStateWithLifecycle(0)
     val letters by remember(taId) { taId?.let { c.db.letters().observeFor(it) } ?: flowOf(emptyList()) }
         .collectAsStateWithLifecycle(emptyList())
     val now by rememberNow()
-    val remembered by remember(taId) { taId?.let { c.db.memories().observeFor(it) } ?: flowOf(emptyList()) }
-        .collectAsStateWithLifecycle(emptyList())
     val pageScroll = rememberScrollState()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
@@ -186,7 +200,18 @@ fun HomeTab(bottomInset: Dp, onOpenSettings: () -> Unit, onOpenLetters: () -> Un
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 28.dp),
             ) {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(verticalAlignment = Alignment.Top) {
+                    // Couple avatars are one picture cut in two, and the halves only line up
+                    // one way round: the ornament between them swaps the two sides, per TA.
+                    val swapped = ta.id.toString() in s.avatarSwapped
+                    val swap: () -> Unit = {
+                        val key = ta.id.toString()
+                        scope.launch {
+                            c.settings.update { st ->
+                                st.copy(avatarSwapped = if (key in st.avatarSwapped) st.avatarSwapped - key else st.avatarSwapped + key)
+                            }
+                        }
+                    }
+                    val meBlock: @Composable () -> Unit = {
                         Person(
                             file = com.cleo.cleos.data.UserAvatars.effective(s,ta),
                             name = me,
@@ -202,18 +227,14 @@ fun HomeTab(bottomInset: Dp, onOpenSettings: () -> Unit, onOpenLetters: () -> Un
                             resetLabel = "使用默认头像",
                             resetEnabled = ta.userAvatar!=null,
                             extraMenu = {
-                                DropdownMenuItem(text={Text("更换默认头像")},onClick={menuFor=null;pick(Who.Me,ta,s.userAvatar)})
-                                if(s.userAvatar!=null) DropdownMenuItem(text={Text("默认头像用回首字")},onClick={
+                                GlassMenuRow("更换默认头像") { menuFor=null;pick(Who.Me,ta,s.userAvatar) }
+                                if(s.userAvatar!=null) GlassMenuRow("默认头像用回首字") {
                                     menuFor=null;saveAvatar(avatarRequest(Who.Me,ta,s.userAvatar),null)
-                                })
+                                }
                             },
                         )
-                        Text(
-                            "✧",
-                            color = palette.accentContent,
-                            fontSize = 22.sp,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 34.dp),
-                        )
+                    }
+                    val taBlock: @Composable () -> Unit = {
                         Person(
                             file = ta.avatar,
                             name = ai,
@@ -226,6 +247,10 @@ fun HomeTab(bottomInset: Dp, onOpenSettings: () -> Unit, onOpenLetters: () -> Un
                             onReset = { menuFor = null; saveAvatar(avatarRequest(Who.Ai,ta,s.userAvatar),null) },
                             onMenuDismiss = { menuFor = null },
                         )
+                    }
+                    Row(verticalAlignment = Alignment.Top) {
+                        if (swapped) { taBlock(); Ornament(true, swap) } else { meBlock(); Ornament(false, swap) }
+                        if (swapped) meBlock() else taBlock()
                     }
                     Spacer(Modifier.height(22.dp))
                     Column(
@@ -247,15 +272,15 @@ fun HomeTab(bottomInset: Dp, onOpenSettings: () -> Unit, onOpenLetters: () -> Un
                     Spacer(Modifier.height(20.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                         Stat(said, "句话")
-                        Stat(written, "篇 TA 的日记")
+                        Stat(written, "篇日记")
                         Stat(done, "件做完的事")
                     }
                 }
             }
 
             LetterCard(ai, letters, now, onOpenLetters)
-            MemoryCard(ai, remembered.size, onOpenMemory)
             com.cleo.cleos.ui.favorites.FavoritesHomeCard(ta.id, onOpenFavorites)
+            TodoEntryCard(onOpenTodos)
         }
 
         cropping?.let { (request, uri) ->
@@ -280,9 +305,14 @@ fun HomeTab(bottomInset: Dp, onOpenSettings: () -> Unit, onOpenLetters: () -> Un
             )
         }
 
-        avatarProblem?.let { problem -> AlertDialog(onDismissRequest={avatarProblem=null},
-            title={Text("头像未保存")},text={Text(problem)},
-            confirmButton={TextButton({avatarProblem=null}){Text("知道了")}}) }
+        avatarProblem?.let { problem -> GlassDialog(
+            onDismissRequest = { avatarProblem = null },
+            title = "头像未保存",
+            message = problem,
+            confirmLabel = "知道了",
+            dismissLabel = null,
+            onConfirm = { avatarProblem = null },
+        ) }
 
         naming?.let { who ->
             NameDialog(
@@ -330,29 +360,6 @@ fun HomeTab(bottomInset: Dp, onOpenSettings: () -> Unit, onOpenLetters: () -> Un
                     }
                 },
             ) { DatePicker(state) }
-        }
-    }
-}
-
-/** What this TA keeps in mind, in one line; the page behind it lists and edits it. */
-@Composable
-private fun MemoryCard(ai: String, count: Int, onOpen: () -> Unit) {
-    val palette = LocalGlassPalette.current
-    GlassSurface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClickLabel = "打开记忆", onClick = onOpen),
-        shape = GlassShape.Rounded(24.dp),
-        contentPadding = PaddingValues(16.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Psychology, contentDescription = null, tint = palette.contentSecondary)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text("记忆", color = palette.content, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text(if (count == 0) "${ai}还没记下什么" else "${ai}记着 $count 件事", color = palette.contentSecondary, fontSize = 12.sp)
-            }
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.contentSecondary)
         }
     }
 }
@@ -489,9 +496,9 @@ private fun Person(
                     .clickable(onClickLabel = "换头像", onClick = onAvatar)
                     .semantics { contentDescription = "${name}的头像" },
             )
-            DropdownMenu(expanded = menuOpen, onDismissRequest = onMenuDismiss) {
-                DropdownMenuItem(text = { Text(changeLabel) }, onClick = onChange)
-                DropdownMenuItem(text = { Text(resetLabel) }, onClick = onReset,enabled=resetEnabled)
+            GlassMenu(expanded = menuOpen, onDismissRequest = onMenuDismiss) {
+                GlassMenuRow(changeLabel, onClick = onChange)
+                GlassMenuRow(resetLabel, enabled = resetEnabled, onClick = onReset)
                 extraMenu()
             }
         }
@@ -510,32 +517,95 @@ private fun Person(
 }
 
 @Composable
-private fun Stat(count: Int, unit: String) {
+private fun Stat(count: Int?, unit: String) {
     val palette = LocalGlassPalette.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("%,d".format(count), color = palette.content, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        Text(count?.let { "%,d".format(it) } ?: "—", color = palette.content, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         Text(unit, color = palette.contentSecondary, fontSize = 12.sp)
+    }
+}
+
+/**
+ * The todo list as a way in, not as the list itself: one line of how much is left, and the
+ * page behind it (日历、打勾、改日期、专注) is where the work is done. It was all here first,
+ * which made the home page long to scroll past.
+ */
+@Composable
+private fun TodoEntryCard(onOpen: () -> Unit) {
+    val c = appContainer()
+    val p = LocalGlassPalette.current
+    val all by remember { c.db.todos().observeAll() }.collectAsStateWithLifecycle(emptyList())
+    val today = Dates.today()
+    val open = remember(all) { all.count { !it.done } }
+    val overdue = remember(all, today) {
+        all.count { !it.done && it.dueDay != null && it.dueDay < today.toEpochDay() }
+    }
+    GlassSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClickLabel = "打开待办", onClick = onOpen),
+        shape = GlassShape.Rounded(24.dp),
+        contentPadding = PaddingValues(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(com.cleo.cleos.ui.icons.MemoryIcons.NotebookPen, null, tint = p.contentSecondary, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("待办", color = p.content, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    when {
+                        open == 0 -> "都做完啦"
+                        overdue > 0 -> "还有 $open 件没做 · $overdue 件过期"
+                        else -> "还有 $open 件没做"
+                    },
+                    color = if (overdue > 0) p.error else p.contentSecondary,
+                    fontSize = 12.sp,
+                )
+            }
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = p.contentSecondary)
+        }
+    }
+}
+
+/**
+ * The mark between the two avatars is the switch itself: tap ✧ and the two sides trade places,
+ * so 情头 line up. No extra arrow — the mark alone, sitting at the height of the avatars.
+ */
+@Composable
+private fun Ornament(swapped: Boolean, onSwap: () -> Unit) {
+    val palette = LocalGlassPalette.current
+    Box(
+        Modifier
+            .padding(horizontal = 2.dp, vertical = 32.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClickLabel = "互换两人的头像位置", onClick = onSwap)
+            .semantics {
+                contentDescription = if (swapped) "两人的头像已左右互换，点一下换回去" else "互换两人的头像位置，点一下左右对调"
+            }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("✧", color = palette.accentContent, fontSize = 22.sp)
     }
 }
 
 @Composable
 private fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var text by remember { mutableStateOf(initial) }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { if (it.length <= 24) text = it },
-                singleLine = true,
-                placeholder = { Text("可以不写") },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        },
-        confirmButton = { TextButton(onClick = { onSave(text.trim()) }) { Text("好") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
+        title = title,
+        confirmLabel = "好",
+        onConfirm = { onSave(text.trim()) },
+    ) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { if (it.length <= 24) text = it },
+            singleLine = true,
+            placeholder = { Text("可以不写") },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 
 /** Apply to the captured owner, never whichever TA happens to be selected after a picker. */

@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,14 +25,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.BugReport
+import com.cleo.cleos.ui.common.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -57,41 +60,26 @@ import com.cleo.cleos.ai.Voice
 import com.cleo.cleos.data.GlassMode
 import com.cleo.cleos.data.PatRecord
 import com.cleo.cleos.data.Pats
+import com.cleo.cleos.data.SplitMode
 import com.cleo.cleos.glass.GlassShape
 import com.cleo.cleos.glass.GlassSurface
 import com.cleo.cleos.glass.LocalGlassPalette
 import com.cleo.cleos.ui.chat.ChatType
 import com.cleo.cleos.ui.chat.PatDialog
+import com.cleo.cleos.ui.common.Avatar
+import com.cleo.cleos.ui.common.avatarLetter
+import com.cleo.cleos.ui.common.SlidingCapsuleTabs
+import com.cleo.cleos.ui.common.systemMotionEnabled
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** How the person is called, how much of the conversation goes along, and the avatars beside messages. */
+/** 聊天看起来什么样：字号、间距、排版、用量、思考卡片、头像，以及拍一拍的手感。 */
 @Composable
-internal fun ChatPage(vm: SettingsViewModel) {
+internal fun DisplayPage(vm: SettingsViewModel, onFitFrame: (String, String?, String) -> Unit) {
     val palette = LocalGlassPalette.current
     val settings by vm.settings.collectAsStateWithLifecycle()
-
-    Section("你") {
-        Field("你的名字", vm.userName, { vm.userName = it })
-    }
-
-    Section("TA 记得多少") {
-        Text("每次原样带上最近 ${vm.historySize} 条消息", color = palette.content, fontSize = 14.sp)
-        Slider(
-            value = vm.historySize.toFloat(),
-            onValueChange = { vm.historySize = (it / 10f).roundToInt() * 10 },
-            valueRange = 10f..200f,
-            steps = 18,
-        )
-        Text(
-            "更早的，TA 会自己整理成前情提要带着，不会一下子忘掉；在聊天里往上翻，能看到分界的那一行，点开能看、能改。原样带得越多，细节记得越清楚，每次花的 token 也越多。",
-            color = palette.contentSecondary,
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
-        )
-    }
 
     Section("字号") {
         val type = ChatType(settings.chatTextSize)
@@ -117,6 +105,22 @@ internal fun ChatPage(vm: SettingsViewModel) {
     }
 
     Section("消息间距") { MessageSpacingControls(settings.messageSpacing, vm::setMessageSpacing) }
+
+    Section("分段方式") {
+        val mode = settings.splitMode
+        SlidingCapsuleTabs(
+            labels = SplitMode.entries.map { it.title },
+            selectedIndex = mode.ordinal,
+            motion = systemMotionEnabled(),
+        ) { index -> vm.setSplitMode(SplitMode.entries[index].id) }
+        Text(mode.description, color = palette.content, fontSize = 14.sp, lineHeight = 21.sp)
+        Text(
+            "对所有 TA 的私聊文字生效。标点分段由 App 在回复写完后切分，最多 8 条，不影响语音、通话、群聊和信件。",
+            color = palette.contentSecondary,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+        )
+    }
 
     ListCard("消息排版") {
         ExplainedSwitch("公式与基础排版", "显示数学公式、加粗、列表和代码", "默认开启，只改变显示，不改写聊天记录。兼容常见 LaTeX 文字颜色、粗体和三档字号，中文也能显示。回复生成时先显示原文，完成后排版；公式点开可左右查看，长按消息仍可复制原文。不支持的公式保留原样。", settings.messageRichText, vm::setMessageRichText)
@@ -157,6 +161,90 @@ internal fun ChatPage(vm: SettingsViewModel) {
                 settings.avatarEachMessage,
             ) { vm.setAvatarEachMessage(it) }
         }
+        RowDivider(inset = 0.dp)
+        ExplainedSwitch(
+            "方形头像",
+            "聊天和朋友圈里的头像改成圆角方形",
+            "改聊天界面里消息旁边的头像（含消息下的表情回应），以及朋友圈里的头像。其他页面、群聊和通话里的头像仍是圆形。",
+            settings.avatarSquare,
+        ) { vm.setAvatarSquare(it) }
+        if (settings.avatarSquare) {
+            // What it will look like beside a bubble, moved by the slider right below it.
+            val corner = settings.avatarCorner.coerceIn(0, 16)
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Avatar(settings.userAvatar, avatarLetter(vm.userName, "我"), 34.dp, shape = RoundedCornerShape(corner.dp))
+                Text("方形头像的圆角，0 是正方的", color = palette.contentSecondary, fontSize = 12.sp)
+            }
+            SettingSlider(
+                value = corner.toFloat(),
+                valueRange = 0f..16f,
+                step = 1f,
+                label = "圆角",
+                valueText = { "${it.roundToInt()} dp" },
+                onValueChange = { vm.setAvatarCorner(it.roundToInt()) },
+            )
+        }
+        RowDivider(inset = 0.dp)
+        // 头像框 (a QQ-style frame around the avatar): one for me, one for each TA, each its own picture.
+        val companions by vm.companions.collectAsStateWithLifecycle()
+        var frameFor by remember { mutableStateOf<Long?>(null) }
+        var framePicking by remember { mutableStateOf(false) }
+        // When a new frame is picked, open the calibration page instead of applying a fixed 1.4x fit.
+        val framePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            val who = frameFor
+            framePicking = false
+            if (uri != null && who != null) {
+                val saved = { file: String ->
+                    val ta = if (who != 0L) companions.find { it.id == who } else null
+                    val avatar = if (who == 0L) settings.userAvatar else ta?.avatar
+                    val letter = if (who == 0L) avatarLetter(vm.userName, "我")
+                                 else ta?.avatarEmoji ?: avatarLetter(ta?.name ?: "", "TA")
+                    onFitFrame(file, avatar, letter)
+                }
+                if (who == 0L) vm.setUserFrame(uri, saved) else vm.setTaFrame(who, uri, saved)
+            }
+        }
+        Text("头像框", color = palette.content, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp))
+        Text(
+            "自己上传一张图，套在头像外面。只在聊天和朋友圈里显示；透明底（PNG）的图最好看。选好后会进入调整页，可拖动缩放对准头像，每个框各自记住位置。",
+            color = palette.contentSecondary,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+        val shape = if (settings.avatarSquare) RoundedCornerShape(settings.avatarCorner.dp) else androidx.compose.foundation.shape.CircleShape
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Avatar(settings.userAvatar, avatarLetter(vm.userName, "我"), 34.dp, shape = shape, frame = settings.userAvatarFrame)
+            Text(vm.userName.ifBlank { "我" }, color = palette.content, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Chip(if (framePicking && frameFor == 0L) "选图中…" else "换图", selected = false) {
+                if (!vm.frameBusy) { frameFor = 0L; framePicking = true; framePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            }
+            if (settings.userAvatarFrame != null) Chip("调整", selected = false) {
+                onFitFrame(settings.userAvatarFrame!!, settings.userAvatar, avatarLetter(vm.userName, "我"))
+            }
+            if (settings.userAvatarFrame != null) Chip("移除", selected = false) { vm.clearFrame(null) }
+        }
+        companions.forEach { ta ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Avatar(ta.avatar, ta.avatarEmoji ?: avatarLetter(ta.name, "TA"), 34.dp, shape = shape,
+                    frame = settings.taAvatarFrames[ta.id.toString()])
+                Text(ta.name.ifBlank { "TA" }, color = palette.content, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Chip(if (framePicking && frameFor == ta.id) "选图中…" else "换图", selected = false) {
+                    if (!vm.frameBusy) { frameFor = ta.id; framePicking = true; framePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                }
+                if (settings.taAvatarFrames[ta.id.toString()] != null) Chip("调整", selected = false) {
+                    onFitFrame(settings.taAvatarFrames[ta.id.toString()]!!, ta.avatar, ta.avatarEmoji ?: avatarLetter(ta.name, "TA"))
+                }
+                if (settings.taAvatarFrames[ta.id.toString()] != null) Chip("移除", selected = false) { vm.clearFrame(ta.id) }
+            }
+        }
+        vm.frameError?.let { Text(it, color = palette.error, fontSize = 12.sp) }
     }
 
     // 拍一拍: a double tap on an avatar says it, and the long press in the chat opens the very
@@ -311,7 +399,7 @@ internal fun DataPage(vm: SettingsViewModel) {
 
     Section("备份") {
         Text(
-            "把每个 TA、聊天、日记、信、记忆、收藏、待办、专注记录、表情包、图片和语音打包成一个文件。换手机、重装之前先导出一份。API Key 不会导出。未结束的专注会保存为中断记录。",
+            "把每个 TA、聊天、日记、信、收藏、待办、专注记录、表情包、图片和语音打包成一个文件。换手机、重装之前先导出一份。API Key 不会导出。未结束的专注会保存为中断记录。",
             color = palette.contentSecondary,
             fontSize = 12.sp,
             lineHeight = 18.sp,
@@ -336,10 +424,9 @@ internal fun DataPage(vm: SettingsViewModel) {
             if (!vm.memoryBusy && !vm.backupBusy && !vm.desktopTransfer.busy) deepSeekPicker.launch(arrayOf("*/*"))
         }
         Text(
-            "选一个文件，四样都认：角色卡（PNG 图片卡也认；一张新开一个 TA，文件里几张就开几个，别的东西都归第一个）、" +
-                "世界书（进「设定」，聊天时 TA 自己去查）、记忆库、历史聊天（支持 Operit JSON、Chatbox V3 ZIP 的文字内容，归当前 TA）。也可以只搬记忆：" +
-                "JSON、纯文本、Markdown、Word（.docx）都行，一段或一行一件，「名字: 内容」拆成两半。Word 只读取正文和表格文字，普通截图需要先提取文字。" +
-                "记忆同名的并进已有那件，缺的细节补上；一类最多记 10 件，多的放进「设定」；设定里已经有的条目不会重复进来。",
+            "选一个文件，三样都认：角色卡（PNG 图片卡也认；一张新开一个 TA，文件里几张就开几个，别的东西都归第一个）、" +
+                "世界书（进「设定」，聊天时 TA 自己去查）、历史聊天（支持 Operit JSON、Chatbox V3 ZIP 的文字内容，归当前 TA）。" +
+                "设定里已经有的条目不会重复进来。普通截图需要先提取文字；可直接导入的 PNG 角色卡要内嵌角色资料。",
             color = palette.contentSecondary,
             fontSize = 12.sp,
             lineHeight = 18.sp,
@@ -361,7 +448,7 @@ internal fun DataPage(vm: SettingsViewModel) {
             onDismissRequest = { pendingRestore = null },
             title = { Text("用这份备份替换现在的内容？") },
             text = {
-                Text("现在的 TA、聊天、日记、信、记忆、收藏和待办会被备份里的内容替换掉。恢复之前会自动把现在的留一份，恢复完可以撤销。")
+                Text("现在的 TA、聊天、日记、信、收藏和待办会被备份里的内容替换掉。恢复之前会自动把现在的留一份，恢复完可以撤销。")
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -445,189 +532,55 @@ private suspend fun saveTipCode(context: Context): String = withContext(Dispatch
     }
 }
 
-/** The version and where new ones are, the last crash when there was one, privacy, and credits. */
+/**
+ * 这个版本是什么，以及它站在谁的肩膀上。
+ *
+ * 原作自带的发行渠道（蓝奏云更新、请原作者喝奶茶）在这个二次修改版里没有意义，已经去掉；
+ * 闪退记录、后台出错与工具诊断搬到了「遇到问题」，这一页只留声明。
+ */
 @Composable
-internal fun AboutPage() {
+internal fun AboutPage(onOpenDiagnostics: () -> Unit) {
     val palette = LocalGlassPalette.current
     val context = LocalContext.current
-    val c = com.cleo.cleos.ui.common.appContainer()
+    val appName = stringResource(R.string.app_name)
     val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() }
-    var releasesHint by remember { mutableStateOf<String?>(null) }
-    val updates = c.updates
-    val checkingUpdate by updates.checking.collectAsStateWithLifecycle()
-    val updateFeedback by updates.feedback.collectAsStateWithLifecycle()
     var showNotices by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
 
-    Section("Cleos ${version.orEmpty()}") {
+    Section("$appName ${version.orEmpty()}") {
         Text(
-            "新版本都放在蓝奏云上。更新时直接装新的 apk、覆盖安装，聊天记录都还在；别先卸载，卸载会把这台手机上的聊天、" +
-                "日记一起清掉。真要重装，先在「数据与备份」里导出一份备份。",
+            "$appName 是基于 Cleos 的二次修改版，不是原作官方发布，也不代表原作者的立场。" +
+                "改动集中在对话与上下文的组织、记忆与照片的携带方式、设置页的结构，以及界面外观；" +
+                "具体改了什么，以仓库里的提交为准。",
+            color = palette.content,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+        )
+        Text(
+            "原作 Cleos 由 jqzhang921-sudo 与贡献者创作，采用 Apache-2.0 开源协议；" +
+                "本版本保留原作者的署名与全部第三方许可，自己的改动同样按 Apache-2.0 开放。" +
+                "这个版本免费，没有收费版本，也不在任何应用商店上架。",
             color = palette.contentSecondary,
             fontSize = 12.sp,
             lineHeight = 18.sp,
         )
-        Chip(if (checkingUpdate) "正在检查更新…" else "检查更新", selected = false) {
-            if (!checkingUpdate) scope.launch { updates.check(manual = true) }
-        }
-        updateFeedback?.let { Text(it, color = palette.contentSecondary, fontSize = 12.sp) }
-        Chip("去蓝奏云看新版", selected = false) {
-            // The page asks for the code once; it is on the clipboard by then.
-            context.getSystemService(ClipboardManager::class.java)
-                ?.setPrimaryClip(ClipData.newPlainText("提取码", Releases.CODE))
-            releasesHint = "正在找能打开的地址…"
-            // On whichever of 蓝奏云's domains still exists: one of them going away stranded every copy of an
-            // older version on a page that never loads.
-            scope.launch {
-                val url = Releases.reachableUrl()
-                val opened = runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }.isSuccess
-                releasesHint = if (opened) {
-                    "提取码 ${Releases.CODE} 已经复制好了，页面让输密码时粘贴就行。"
-                } else {
-                    "没找到能打开网页的浏览器。地址是 $url ，提取码 ${Releases.CODE}（已复制）。"
-                }
-            }
-        }
-        releasesHint?.let { Text(it, color = palette.content, fontSize = 13.sp, lineHeight = 19.sp) }
-    }
-
-    // For whoever wants to give something back. Only here: nothing in the app ever asks for it.
-    var showTip by remember { mutableStateOf(false) }
-    Section("请开发者喝杯奶茶") {
         Text(
-            "Cleos 是一个人做的，一直免费。觉得好用、想请开发者喝杯奶茶的话，可以用微信扫一下。",
+            "聊天、日记和待办都只存在这台手机上，API Key 用系统密钥库加密；除了你自己配置的接口，不上传任何内容。",
             color = palette.contentSecondary,
             fontSize = 12.sp,
             lineHeight = 18.sp,
         )
-        Chip("看收款码", selected = false) { showTip = true }
-    }
-    if (showTip) TipDialog { showTip = false }
-
-    var diagnosticHint by remember { mutableStateOf<String?>(null) }
-    var diagnosticBusy by remember { mutableStateOf(false) }
-    fun copyDiagnostic(pinned: Boolean) {
-        if (diagnosticBusy) return
-        diagnosticBusy = true
-        scope.launch {
-            try {
-                val report = withContext(Dispatchers.IO) { c.toolDiagnostics.report(pinned) }
-                if (report == null) {
-                    diagnosticHint = if (pinned) "还没有保留的异常。若刚才出现了问题，可以先点「标记刚才的问题」。" else "还没有记录，正常聊一次后再看。"
-                } else {
-                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Cleos 工具诊断", report))
-                    diagnosticHint = "复制好了，发送前可以先看一眼。"
-                }
-            } finally { diagnosticBusy = false }
-        }
-    }
-    Section("工具诊断") {
-        Text("自动在这台手机上保留最近的精简记录，以及首次接口或 MCP 异常。下次偶发时不用连电脑，在这里复制就行；" +
-            "如果没有报错、但 TA 说不能用工具，可以立即标记刚才的问题。",
-            color = palette.content, fontSize = 12.sp, lineHeight = 18.sp)
-        Text("记录模型名、工具名、数量和错误类别；不记录 Key、聊天正文、工具参数或原始响应。只占约 192 KB，循环更新，不自动上传，也不进入备份。异常保留到你清除或重新标记。",
-            color = palette.contentSecondary, fontSize = 12.sp, lineHeight = 18.sp)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("复制异常记录", selected = false) { copyDiagnostic(true) }
-            Chip("复制最近记录", selected = false) { copyDiagnostic(false) }
-            Chip("标记刚才的问题", selected = false) {
-                if (!diagnosticBusy) {
-                    diagnosticBusy = true
-                    scope.launch {
-                        try {
-                            val kept = withContext(Dispatchers.IO) { c.toolDiagnostics.pin(); c.toolDiagnostics.report(true) != null }
-                            diagnosticHint = if (kept) "已保留当前现场，可以复制异常记录。" else "还没有记录，正常聊一次后再看。"
-                        } finally { diagnosticBusy = false }
-                    }
-                }
-            }
-            Chip("清除记录", selected = false) {
-                if (!diagnosticBusy) {
-                    diagnosticBusy = true
-                    scope.launch {
-                        try {
-                            withContext(Dispatchers.IO) { c.toolDiagnostics.clear() }
-                            diagnosticHint = "已清除；之后会重新记录并捕获首次异常。"
-                        } finally { diagnosticBusy = false }
-                    }
-                }
-            }
-        }
-        diagnosticHint?.let { Text(it, color = palette.contentSecondary, fontSize = 12.sp) }
     }
 
-    // The last crash, to send to whoever makes the app (CrashLog): there only after one.
-    var crash by remember { mutableStateOf(CrashLog.read(context)) }
-    var crashHint by remember { mutableStateOf<String?>(null) }
-    crash?.let { text ->
-        Section("上次闪退") {
-            Text(
-                "Cleos 上次闪退了（${text.lineSequence().first().substringAfter("，").substringBefore(" 闪退")}）。" +
-                    "复制下来发给做 App 的人，就能知道是哪里出的错；里面是出错的位置，不是聊天内容，发之前也可以先看一眼。",
-                color = palette.content,
-                fontSize = 12.sp,
-                lineHeight = 18.sp,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip("复制闪退记录", selected = false) {
-                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Cleos 闪退记录", text))
-                    crashHint = "复制好了。"
-                }
-                Chip("清掉", selected = false) {
-                    CrashLog.clear(context)
-                    crash = null
-                    crashHint = null
-                }
-            }
-            crashHint?.let { Text(it, color = palette.contentSecondary, fontSize = 12.sp) }
-        }
-    }
-
-    // Something that failed out of sight and was let go of, with the app going on (CrashLog.note).
-    var note by remember { mutableStateOf(CrashLog.readNote(context)) }
-    var noteHint by remember { mutableStateOf<String?>(null) }
-    note?.let { text ->
-        Section("后台出错") {
-            Text(
-                "Cleos 后台有件事没做成（${text.lineSequence().first().substringAfter("，").substringBefore(" 后台出错")}）：" +
-                    "App 没有退出，就是那件事被丢下了。复制下来发给做 App 的人，就能知道是哪里出的错；" +
-                    "里面是出错的位置，不是聊天内容，发之前也可以先看一眼。",
-                color = palette.content,
-                fontSize = 12.sp,
-                lineHeight = 18.sp,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip("复制出错记录", selected = false) {
-                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Cleos 出错记录", text))
-                    noteHint = "复制好了。"
-                }
-                Chip("清掉", selected = false) {
-                    CrashLog.clearNote(context)
-                    note = null
-                    noteHint = null
-                }
-            }
-            noteHint?.let { Text(it, color = palette.contentSecondary, fontSize = 12.sp) }
-        }
-    }
-
-    Section("隐私") {
-        Text(
-            "聊天、日记和待办都只存在这台手机上。API Key 用系统密钥库加密。",
-            color = palette.contentSecondary,
-            fontSize = 12.sp,
-            lineHeight = 18.sp,
-        )
+    Section("遇到问题") {
+        Entry(Icons.Rounded.BugReport, "排错记录", "闪退、后台出错、工具诊断") { onOpenDiagnostics() }
     }
 
     Section("许可与版权") {
         // Credit the data's licence asks for, where the people who get the app can see it.
         Text(
-            "Cleos 原创代码与已授权贡献采用 Apache-2.0；第三方内容保留各自的许可。语音条「在耳边」用的是 J. M. Arend、A. Neidhardt、C. Pörschmann 发布的 Neumann KU100 近场 HRIR 数据" +
-                "（Zenodo，doi:10.5281/zenodo.4297951，CC BY 4.0；Cleos 只留了三档距离、换了存法），" +
-                "做法移植自 binaural-voice（github.com/Saekisui/binaural-voice，MIT）。",
+            "语音条「在耳边」用的是 J. M. Arend、A. Neidhardt、C. Pörschmann 发布的 Neumann KU100 近场 HRIR 数据" +
+                "（Zenodo，doi:10.5281/zenodo.4297951，CC BY 4.0；只留了三档距离、换了存法），" +
+                "做法移植自 binaural-voice（github.com/Saekisui/binaural-voice，MIT）。其余第三方组件的许可全文如下。",
             color = palette.contentSecondary,
             fontSize = 12.sp,
             lineHeight = 18.sp,

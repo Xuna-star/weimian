@@ -1,3 +1,9 @@
+未眠 (Weimian) — a derivative work based on Cleos.
+Application id: com.chat.cleos.xun
+This build modifies Cleos. Original authorship and all third-party licenses below
+are preserved verbatim as required by the Apache License 2.0. See the LICENSE file.
+The derivative changes are offered under the same Apache-2.0 terms.
+
 Cleos
 Copyright 2026 jqzhang921-sudo and the Cleos contributors.
 Project: https://github.com/jqzhang921-sudo/cleos

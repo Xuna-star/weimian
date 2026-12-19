@@ -7,6 +7,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -20,31 +23,38 @@ import kotlin.math.roundToInt
 internal fun BubbleBackgroundEditor(value: BubbleBackground, onChange: (BubbleBackground) -> Unit,
     onSave: (BubbleBackground) -> Unit, onReset: () -> Unit) {
     val palette = LocalGlassPalette.current
-    fun save(next: BubbleBackground) { onChange(next); onSave(next) }
+    // Keep the last dragged value in stable state: `value` only refreshes on recomposition,
+    // so saving it on drag end can persist a stale frame and make the slider jump back.
+    val latest = remember { mutableStateOf(value) }
+    val dragging = remember { mutableStateOf(false) }
+    LaunchedEffect(value) { if (!dragging.value) latest.value = value }
+    fun save(next: BubbleBackground) { latest.value = next; onChange(next); onSave(next) }
+    fun live(next: BubbleBackground) { dragging.value = true; latest.value = next; onChange(next) }
+    fun commit() { dragging.value = false; onSave(latest.value) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Chip("玻璃", value.material == "glass") { save(value.copy(material = "glass")) }
-        Chip("柔色", value.material == "soft") { save(value.copy(material = "soft")) }
-        Chip("纯色", !value.gradient) { save(value.copy(gradient = false)) }
-        Chip("双色渐变", value.gradient) { save(value.copy(gradient = true)) }
+        Chip("玻璃", value.material == "glass") { save(latest.value.copy(material = "glass")) }
+        Chip("柔色", value.material == "soft") { save(latest.value.copy(material = "soft")) }
+        Chip("纯色", !value.gradient) { save(latest.value.copy(gradient = false)) }
+        Chip("双色渐变", value.gradient) { save(latest.value.copy(gradient = true)) }
     }
     Text(if (value.material == "glass") "模糊、折射等沿用玻璃实验室，颜色叠在玻璃上。" else "柔色背景不使用玻璃模糊。",
         color = palette.contentSecondary, fontSize = 12.sp)
     ColorControls(if (value.gradient) "起始颜色" else "背景颜色", value.startColor,
-        { onChange(value.copy(startColor = it)) }, { onSave(value) }, { save(value.copy(startColor = it)) })
+        { live(latest.value.copy(startColor = it)) }, { commit() }, { save(latest.value.copy(startColor = it)) })
     if (value.gradient) {
-        ColorControls("结束颜色", value.endColor, { onChange(value.copy(endColor = it)) }, { onSave(value) }, { save(value.copy(endColor = it)) })
+        ColorControls("结束颜色", value.endColor, { live(latest.value.copy(endColor = it)) }, { commit() }, { save(latest.value.copy(endColor = it)) })
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("横向", "纵向", "左上到右下", "右上到左下").forEachIndexed { i, label ->
-                Chip(label, value.direction == i) { save(value.copy(direction = i)) }
+                Chip(label, value.direction == i) { save(latest.value.copy(direction = i)) }
             }
         }
     }
     Text("不透明度：${value.opacity}%", color = palette.contentSecondary, fontSize = 12.sp)
-    Slider(value.opacity.toFloat(), { onChange(value.copy(opacity = it.roundToInt())) }, valueRange = 15f..100f,
-        onValueChangeFinished = { onSave(value) })
+    Slider(value.opacity.toFloat(), { live(latest.value.copy(opacity = it.roundToInt())) }, valueRange = 15f..100f,
+        onValueChangeFinished = { commit() })
     Text("柔边强度：${value.softness}", color = palette.contentSecondary, fontSize = 12.sp)
-    Slider(value.softness.toFloat(), { onChange(value.copy(softness = it.roundToInt())) }, valueRange = 0f..8f, steps = 7,
-        onValueChangeFinished = { onSave(value) })
+    Slider(value.softness.toFloat(), { live(latest.value.copy(softness = it.roundToInt())) }, valueRange = 0f..8f, steps = 7,
+        onValueChangeFinished = { commit() })
     Chip("恢复主题背景", false, onReset)
 }
 

@@ -14,6 +14,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.cleo.cleos.ui.common.GlassDialog
 import com.cleo.cleos.data.WorldReading
 import com.cleo.cleos.data.db.*
 import com.cleo.cleos.glass.LocalGlassPalette
@@ -83,8 +84,12 @@ internal fun WorldPictureConsent(ta: CompanionEntity?, articles: List<WorldArtic
         if (state?.space == "picture") state.status.takeIf(String::isNotBlank)?.let { Text(it, color = p.contentSecondary, fontSize = 13.sp, lineHeight = 21.sp) }
         if (error.isNotBlank()) Text(error, color = p.error, fontSize = 13.sp, lineHeight = 21.sp)
     }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("允许${ta.name.ifBlank { "TA" }}探索公开配图？") },
-        text = { Text("TA 可以从自己窗外已保存或以后新增的百科条目中挑一份。标题、摘要先发给当前模型，再从公开来源获取至多一张可确认署名与许可的配图，实际图片与说明也会发到当前模型，需要支持看图。未看过的不算看过，不读取私人相册、不自动分享。") },
-        confirmButton = { TextButton(onClick = { confirm = false; change(true) }) { Text("允许探索") } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("暂不开启") } })
+    if (confirm) GlassDialog(
+        onDismissRequest = { confirm = false },
+        title = "允许${ta.name.ifBlank { "TA" }}探索公开配图？",
+        message = "TA 可以从自己窗外已保存或以后新增的百科条目中挑一份。标题、摘要先发给当前模型，再从公开来源获取至多一张可确认署名与许可的配图，实际图片与说明也会发到当前模型，需要支持看图。未看过的不算看过，不读取私人相册、不自动分享。",
+        confirmLabel = "允许探索",
+        dismissLabel = "暂不开启",
+        onConfirm = { confirm = false; change(true) },
+    )
 }

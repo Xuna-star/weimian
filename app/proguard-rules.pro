@@ -11,3 +11,8 @@
 
 # JLaTeXMath loads formula macros by class/method names from bundled XML.
 -keep class org.scilab.forge.jlatexmath.** { *; }
+
+# WebView JS bridges (细雨 street viewer): R8 must keep the @JavascriptInterface methods.
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

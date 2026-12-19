@@ -104,22 +104,6 @@ class ToolBoxTest {
     }
 
     @Test
-    fun partialShareKeepsTheRestLockedAndRejectsInventedExcerpts() {
-        run("write_diary", """{"text":"愿意分享这句。后面的事还想留给自己。","secret":true}""", companionId = 2)
-        val id = diary.rows.single().id
-        val shared = run("share_my_secret", """{"id":$id,"mode":"partial","excerpt":"愿意分享这句。"}""", companionId = 2)
-        assertEquals("愿意分享这句。", shared.sharedExcerpt)
-        assertTrue(diary.rows.single().lockedForUser)
-        assertEquals("愿意分享这句。", diary.rows.single().sharedExcerpt)
-        assertNull(run("share_my_secret", """{"id":$id,"mode":"partial","excerpt":"编造的原文"}""", companionId = 2).sharedDiaryId)
-        assertNull(run("share_my_secret", """{"id":$id,"mode":"partial","excerpt":""}""", companionId = 2).sharedDiaryId)
-        assertNull(run("share_my_secret", """{"id":$id,"mode":"unknown"}""", companionId = 2).sharedDiaryId)
-        assertEquals("愿意分享这句。", diary.rows.single().sharedExcerpt)
-        run("share_my_secret", """{"id":$id}""", companionId = 2)
-        assertFalse(diary.rows.single().lockedForUser)
-    }
-
-    @Test
     fun secretExcerptCardKeepsOnlyTheSharedTextThroughStorage() {
         val share = SecretShare(9, "只分享这句\n第二行")
         assertEquals(share, SecretShares.decode(SecretShares.encode(share)))
@@ -127,38 +111,12 @@ class ToolBoxTest {
     }
 
     @Test
-    fun aiSecretStaysLockedUntilItsOwnAuthorSharesIt() {
-        val written = run("write_diary", """{"title":"隐藏标题","text":"私密正文","secret":true,"public_hint":"还想留给自己"}""", companionId = 2)
-        val entry = diary.rows.single()
-        assertTrue(entry.lockedForUser)
-        assertEquals("还想留给自己", entry.publicHint)
-        assertFalse(written.note.contains("隐藏标题"))
-        assertFalse(written.result.contains("隐藏标题"))
-        assertNull(run("share_my_secret", """{"id":${entry.id}}""", companionId = 3).sharedDiaryId)
-        assertTrue(diary.rows.single().lockedForUser)
-        val shared = run("share_my_secret", """{"id":${entry.id}}""", companionId = 2)
-        assertEquals(entry.id, shared.sharedDiaryId)
-        assertFalse(diary.rows.single().lockedForUser)
-        assertTrue(diary.rows.single().secret)
-    }
-
-    @Test
-    fun ownSecretsCanBeReadBackButNotRequestedAsThePersonsSecrets() {
-        run("write_diary", """{"text":"自己的正文","secret":true}""", companionId = 2)
-        val id = diary.rows.single().id
-        assertTrue(run("read_diary", "{}", companionId = 2).result.contains("自己的正文"))
-        assertFalse(run("read_diary", "{}", companionId = 3).result.contains("自己的正文"))
-        assertNull(run("request_secret", """{"id":$id}""", companionId = 2).request)
-        assertTrue(run("list_secrets", "{}", companionId = 2).result.contains("没有小秘密"))
-    }
-
-    @Test
-    fun normalDiaryAndThePersonsSecretCannotBeUnlockedByAi() {
-        run("write_diary", """{"text":"普通日记"}""")
-        assertNull(run("share_my_secret", """{"id":1}""").sharedDiaryId)
-        diary.rows += DiaryEntryEntity(id = 9, day = 1, title = "", blocks = "[]", createdAt = 1, updatedAt = 1, secret = true)
-        assertNull(run("share_my_secret", """{"id":9}""").sharedDiaryId)
-        assertFalse(diary.rows.last().secretShared)
+    fun theLocalDiaryToolsAreGone() {
+        // 日记改由外部库的 MCP 工具提供。本地这三个名字若还留着，模型会在两套同名工具之间摇摆，
+        // 而这里的一套既读不到那套的内容，也可能把没分享说成分享了。
+        assertNull(ToolSpecs.byName["read_diary"])
+        assertNull(ToolSpecs.byName["write_diary"])
+        assertNull(ToolSpecs.byName["share_my_secret"])
     }
 
     @Test
@@ -225,61 +183,6 @@ class ToolBoxTest {
     }
 
     @Test
-    fun thePersonsDiaryStaysClosedUnlessAllowed() {
-        diary.rows += entry(1, today, "今天", "去了河边")
-        diary.rows += entry(2, today, "我的", "今天聊到了河边", author = DiaryEntryEntity.AUTHOR_AI)
-        // By default the model reads back only what it wrote itself.
-        val own = run("read_diary", "{}", AppSettings())
-        assertFalse(own.result.contains("去了河边"))
-        assertTrue(own.result.contains("今天聊到了河边"))
-        assertTrue(own.result.contains("· 你写的】"))
-        val off = run("read_diary", "{}", AppSettings(tools = setOf(ToolGroup.Todos)))
-        assertEquals("翻日记没成：设置里关着", off.note)
-    }
-
-    @Test
-    fun oneTaNeverReadsAnothersDiary() {
-        diary.rows += entry(1, today, "今天", "去了河边")
-        diary.rows += entry(2, today, "沐的", "今天聊到了河边", author = DiaryEntryEntity.AUTHOR_AI, companionId = 1)
-        diary.rows += entry(3, today, "星的", "今天一起听了雨", author = DiaryEntryEntity.AUTHOR_AI, companionId = 2)
-        for (args in listOf("{}", """{"date":"2026-09-23"}""", """{"query":"今天"}""")) {
-            val second = run("read_diary", args, companionId = 2).result
-            assertTrue("the person's diary: the same rules for every TA", second.contains("去了河边"))
-            assertTrue(second.contains("听了雨"))
-            assertFalse(args, second.contains("聊到了河边") || second.contains("沐的"))
-            val first = run("read_diary", args).result
-            assertTrue(first.contains("聊到了河边"))
-            assertFalse(args, first.contains("听了雨") || first.contains("星的"))
-        }
-    }
-
-    @Test
-    fun aSecretIsNeverReadButItsDayMentionsIt() {
-        diary.rows += entry(1, today, "今天", "去了河边")
-        diary.rows += entry(2, today, "不能说", "其实我有点想哭", secret = true)
-        val out = run("read_diary", """{"date":"2026-09-23"}""")
-        assertTrue(out.result.contains("去了河边"))
-        assertFalse(out.result.contains("想哭"))
-        assertFalse("not even the title", out.result.contains("不能说"))
-        assertTrue(out.result.contains("这天对方还写了 1 个小秘密"))
-        assertEquals("在日记里找了「想哭」：没找到", run("read_diary", """{"query":"想哭"}""").note)
-    }
-
-    @Test
-    fun theModelWritesItsOwnEntryForToday() {
-        val out = run("write_diary", """{"title":"下雨天","text":"今天记了待办，我也想记点什么。"}""")
-        val e = diary.rows.single()
-        assertEquals(DiaryEntryEntity.AUTHOR_AI, e.author)
-        assertEquals(Companions.FIRST, e.companionId)
-        assertEquals(today.toEpochDay(), e.day)
-        assertFalse(e.secret)
-        assertEquals("写了一篇日记「下雨天」", out.note)
-        assertEquals("写日记没成：没有内容", run("write_diary", """{"title":"空的"}""").note)
-        run("write_diary", """{"text":"第一次写。"}""", companionId = 2)
-        assertEquals(2L, diary.rows.last().companionId)
-    }
-
-    @Test
     fun secretsAreListedByDateOnlyWithWhatWasAnswered() {
         diary.rows += entry(4, today.minusDays(1), "昨天的事", "内容", secret = true)
         diary.rows += entry(7, today, "今天的事", "内容", secret = true)
@@ -320,25 +223,6 @@ class ToolBoxTest {
         val out = run("request_secret", """{"id":9}""")
         assertNull(out.request)
         assertEquals("请求看小秘密没成：没找到这个小秘密", out.note)
-    }
-
-    @Test
-    fun searchingTheDiaryMatchesWhatWasWrittenNotTheJson() {
-        diary.rows += entry(1, today.minusDays(2), "周一", "猫睡在窗台上")
-        diary.rows += entry(2, today, "今天", "什么都没发生")
-        val cat = run("read_diary", """{"query":"猫"}""")
-        assertTrue(cat.result.contains("猫睡在窗台上"))
-        assertEquals("在日记里找了「猫」（1 篇）", cat.note)
-        // "text" is in every entry's JSON ({"type":"text",...}) but in no one's words.
-        assertEquals("在日记里找了「text」：没找到", run("read_diary", """{"query":"text"}""").note)
-    }
-
-    @Test
-    fun aLongEntryIsCutWithTheRestCounted() {
-        diary.rows += entry(1, today, "长", "字".repeat(2000))
-        val out = run("read_diary", """{"date":"2026-09-23"}""")
-        assertTrue(out.result.contains("……（后面还有 500 字）"))
-        assertEquals("读了9月23日的日记", out.note)
     }
 
     @Test

@@ -31,8 +31,18 @@ object FavoriteContent {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     fun encode(parts: List<FavoritePart>): String = json.encodeToString(parts)
     fun decode(raw: String): List<FavoritePart> = runCatching { json.decodeFromString<List<FavoritePart>>(raw) }.getOrDefault(emptyList())
-    fun eligible(m: MessageEntity): Boolean = m.role in setOf("user", "assistant") && m.note == null &&
-        (m.letterId != null || m.content.isNotBlank() || m.audio != null || MessageImages.decode(m.images).isNotEmpty())
+    fun eligible(m: MessageEntity): Boolean {
+        val pictures = MessageImages.decode(m.images)
+        return when (m.role) {
+            "user", "assistant" -> m.note == null &&
+                (m.letterId != null || m.content.isNotBlank() || m.audio != null || pictures.isNotEmpty())
+            // A picture a tool brought into the chat — a photo it found, or one it drew — is
+            // worth keeping like any other: the words beside it are the tool's own line, and
+            // that is what the favourite shows. Tool rows without pictures stay out.
+            "tool" -> pictures.isNotEmpty()
+            else -> false
+        }
+    }
 
     /** Gaps count visible messages, not hidden tool calls. Ordering is the database's stable order. */
     fun select(history: List<MessageEntity>, ids: Set<Long>, me: String, ai: String,
@@ -42,7 +52,10 @@ object FavoriteContent {
         return visible.mapIndexedNotNull { index, m ->
             if (m.id !in ids) return@mapIndexedNotNull null
             FavoritePart(m.id, m.createdAt, m.role, if (m.role == "user") me else ai,
-                m.letterId?.let { letters[it]?.let { l -> InstantLetterData.content(l, InstantLetterData.MAX_BODY) } } ?: m.content,
+                m.letterId?.let { letters[it]?.let { l -> InstantLetterData.content(l, InstantLetterData.MAX_BODY) } }
+                    // A picture from a tool is kept as its short line ("生成了一张照片"), not the
+                    // tool's instruction-like result text, which was written for the model.
+                    ?: if (m.role == "tool") m.note.orEmpty() else m.content,
                 MessageAudios.decode(m.audio), MessageImages.decode(m.images),
                 gapBefore = previous >= 0 && index != previous + 1, letter = m.letterId?.let { letters[it] }).also { previous = index }
         }

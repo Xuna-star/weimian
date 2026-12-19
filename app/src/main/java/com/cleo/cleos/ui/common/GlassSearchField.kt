@@ -32,10 +32,11 @@ fun GlassSearchField(
     description: String,
     fieldModifier: Modifier = Modifier,
     clearDescription: String = "清空",
+    containerModifier: Modifier = Modifier,
 ) {
     val palette = LocalGlassPalette.current
     GlassSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = containerModifier.fillMaxWidth(),
         style = palette.input,
         shape = GlassShape.Capsule,
         contentPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
